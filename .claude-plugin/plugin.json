@@ -1,7 +1,7 @@
 {
   "name": "shipyard",
   "displayName": "Shipyard",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Set up your accounts once, then build and publish real web apps (Next.js, Supabase, Vercel) with Claude Code, with good practices built in.",
   "author": { "name": "6x7 Studios", "url": "https://6x7.gr" },
   "homepage": "https://shipyard.6x7.gr",
