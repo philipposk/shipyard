@@ -93,3 +93,14 @@ test('the maker\'s GitHub handle only appears as the plugin repository and the v
   await walk(ROOT);
   assert.deepEqual(hits, []);
 });
+
+test('the plugin names its developer everywhere a plugin screen reads it', () => {
+  // Without these the /plugin screens show "unknown developer". No email on purpose.
+  const market = read('.claude-plugin/marketplace.json');
+  const entry = market.plugins.find((p) => p.name === 'shipyard');
+  for (const who of [market.owner, entry.author, read('.claude-plugin/plugin.json').author, read('.cursor-plugin/plugin.json').author]) {
+    assert.ok(who && typeof who.name === 'string' && who.name.trim(), 'author/owner name missing');
+    assert.equal(who.url, 'https://github.com/philipposk/shipyard');
+    assert.equal(who.email, undefined);
+  }
+});

@@ -3,7 +3,7 @@
   "displayName": "Shipyard",
   "version": "0.9.0",
   "description": "Set up your accounts once, then build and publish real web apps (Next.js, Supabase, Vercel), with good practices built in.",
-  "author": { "name": "Philippos" },
+  "author": { "name": "Phillipos", "url": "https://github.com/philipposk/shipyard" },
   "homepage": "https://github.com/philipposk/shipyard",
   "repository": "https://github.com/philipposk/shipyard",
   "license": "MIT",
