@@ -16,7 +16,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/launch/references/publication-gate.md` whenev
 
 ## Apple releases (Mac utility, iPhone companion, any Apple store or download)
 
-When building a Mac utility, choosing an iPhone companion, or preparing an Apple release, read `${CLAUDE_PLUGIN_ROOT}/skills/launch/references/apple-app-release-playbook.md` and follow the sections that match the requested distribution path (Mac App Store, notarized direct download, both, iPhone companion, or a shell around the web app). Name the path in chat before any work.
+When building a Mac utility, choosing an iPhone companion, or preparing an Apple release, read `${CLAUDE_PLUGIN_ROOT}/skills/launch/references/apple-app-release-playbook.md` and follow the sections that match the requested distribution path (Mac App Store, notarized direct download, both, iPhone companion, or a shell around the web app). Name the path in chat before any work. The playbook governs native Apple releases (paths A to D) for any app, Shipyard or not; the "stores need a Shipyard app" rule below covers only the Capacitor and Electron shells (path E).
 
 ## First: which app is this?
 

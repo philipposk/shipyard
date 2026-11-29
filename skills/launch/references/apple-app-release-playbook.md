@@ -1,6 +1,6 @@
 # Apple app release playbook
 
-Read this when building a Mac utility, choosing an iPhone companion, or preparing any Apple release. Pick the distribution path first (section 1), then follow only the sections that path names. Web apps wrapped in a shell (Capacitor phone app, Electron desktop app) start in `stores.md` and come back here for signing, notarization and review.
+Read this when building a Mac utility, choosing an iPhone companion, or preparing any Apple release. Pick the distribution path first (section 1), then follow only the sections that path names. Every path also includes section 10 (what the student does themselves, including pressing Submit). Web apps wrapped in a shell (Capacitor phone app, Electron desktop app) start in `stores.md` and come back here for signing, notarization and review.
 
 Prices, limits and Apple's rules change. Say "at the time of writing" and have the student check Apple's pages before paying or submitting.
 
@@ -10,11 +10,11 @@ Ask what they want people to do: find it in a store, download it from the app's 
 
 | Path | Use when | Read |
 |---|---|---|
-| **A. Mac App Store** | Discovery and one-click install matter, the app works inside the App Sandbox | 2, 3, 4, 5, 6 |
-| **B. Direct download (Developer ID, notarized)** | The app needs what the sandbox blocks (Accessibility, other apps' windows, global input, helper tools), or they want their own payments and pricing | 2, 3, 4, 5, 7 |
-| **C. Both A and B** | Store for reach, direct build for power users. Two builds, one code base, different entitlements | 2 to 7 |
-| **D. iPhone companion** | A phone app next to a Mac or web app | 3, 4, 5, 8 |
-| **E. Shell around the web app** | It is a Shipyard web app and the phone or desktop app only shows the site | `stores.md` first, then 4, 5, 9 |
+| **A. Mac App Store** | Discovery and one-click install matter, the app works inside the App Sandbox | 2, 3, 4, 5, 6, 10 |
+| **B. Direct download (Developer ID, notarized)** | The app needs what the sandbox blocks (Accessibility, other apps' windows, global input, helper tools), or they want their own payments and pricing | 2, 3, 4, 5, 7, 10 |
+| **C. Both A and B** | Store for reach, direct build for power users. Two builds, one code base, different entitlements | 2 to 7, 10 |
+| **D. iPhone companion** | A phone app next to a Mac or web app | 3, 4, 5, 8, 10 |
+| **E. Shell around the web app** | It is a Shipyard web app and the phone or desktop app only shows the site | `stores.md` first, then 3, 4, 5, 9, 10 |
 
 Every path except an unsigned test build needs the paid Apple Developer Program account ($99 a year at the time of writing) and a Mac with the current Xcode. The student signs up and pays; never do that for them.
 
@@ -53,7 +53,7 @@ Every path except an unsigned test build needs the paid Apple Developer Program 
 ## 5. Before any release
 
 - The app's public privacy page and terms (Shipyard's `legal.md`) are live, and the support address is one the owner reads.
-- Account rules: if the app has accounts, people can delete their account inside the app (the Shipyard template's `/settings` does it for wrapped apps; a native app calls the same `POST /api/account/delete` with the person's session). If the app offers Google or another third-party sign-in on iPhone or in the Mac App Store, it must also offer an equal privacy-focused option; Sign in with Apple is the usual answer.
+- Account rules: if the app has accounts, people can delete their account inside the app (the Shipyard template's `/settings` does it for wrapped apps). A native app must not call `POST /api/account/delete` from its own code: that route only accepts the web login cookie and a same-site request, so it answers 401 or 403. Instead open the web app's `/settings` deletion step inside the app (`ASWebAuthenticationSession` or `SFSafariViewController`), which Apple accepts when it leads straight to deletion. Letting the route accept a native session is a separate security change: propose it, do not add it as part of a release. If the app offers Google or another third-party sign-in on iPhone or in the Mac App Store, it must also offer an equal privacy-focused option; Sign in with Apple is the usual answer.
 - A demo account for reviewers with real sample data, set in the review notes. Test that its password works right before submitting.
 - Run on a clean user account or a fresh Mac, not only the build machine: first launch, every permission prompt, denied permissions, offline, quit and relaunch, update from the previous version.
 - Check the signature locally: `codesign --verify --deep --strict --verbose=2 <App>.app` and `codesign -d --entitlements - <App>.app` to see the real entitlements.
@@ -65,7 +65,7 @@ Every path except an unsigned test build needs the paid Apple Developer Program 
 3. TestFlight for Mac: install the build through the TestFlight app on a Mac before submitting.
 4. Listing: screenshots at one of Apple's Mac sizes (2880x1800 covers most), description, keywords, support and privacy addresses, App Privacy answers that match the privacy manifest and the privacy page, age rating.
 5. Payments for digital features inside the app go through Apple's in-app purchase. Do not add a Stripe button for digital goods in the store build without checking the current rules for the student's region.
-6. Submit for review. Reply to rejections in Resolution Center with what changed, then resubmit. Say the review can still reject it; it is not a promise.
+6. The student submits for review (section 10). Reply to rejections in Resolution Center with what changed, then resubmit. Say the review can still reject it; it is not a promise.
 
 ## 7. Path B: direct download, signed and notarized
 
@@ -74,7 +74,7 @@ Every path except an unsigned test build needs the paid Apple Developer Program 
 3. Staple: `xcrun stapler staple <App>.app`, so it opens offline on first launch.
 4. Package as a DMG (drag to Applications), sign the DMG with the Developer ID Application certificate, notarize the DMG, and staple the DMG too.
 5. Check as a stranger would: `spctl --assess --type execute -vvv <App>.app` must say "accepted, source=Notarized Developer ID". Download the DMG from the real address on another Mac and open it. Since macOS 15, an un-notarized app can only be opened through System Settings > Privacy and Security, so an unsigned download is not a real release.
-6. Updates: use Sparkle 2. Generate its EdDSA key once (`generate_keys`), keep the private key out of the repo and backed up, put the public key in Info.plist (`SUPublicEDKey`), serve the appcast and DMGs over HTTPS (the app's own domain or GitHub Releases), and sign each update with `sign_update`. Test updating from the previous version before announcing.
+6. Updates: use Sparkle 2. Add the Sparkle package, start the updater when the app launches (`SPUStandardUpdaterController` in SwiftUI or AppKit, with a "Check for Updates" menu item), and set the feed address in Info.plist (`SUFeedURL`, an HTTPS appcast URL). Without these the first release can never find an update. Generate its EdDSA key once (`generate_keys`), keep the private key out of the repo and backed up, put the public key in Info.plist (`SUPublicEDKey`), serve the appcast and DMGs over HTTPS (the app's own domain or GitHub Releases), and sign each update with `sign_update`. Test updating from the previous version before announcing.
 7. Payments: the app may use Stripe, Paddle or Lemon Squeezy (Shipyard's `payments.md` for Stripe). License checks talk to the app's own server; never put a server key in the app.
 8. Publish: a download page on the app's site with the version, the minimum macOS, the file size and a checksum, and release notes.
 
@@ -86,7 +86,7 @@ Every path except an unsigned test build needs the paid Apple Developer Program 
 - Links: universal links (`apple-app-site-association` on the app's domain, Associated Domains entitlement) so links and sign-in returns open the app.
 - Build: one Xcode project with a Mac target and an iOS target, or a multiplatform SwiftUI target, shared code in a Swift package. Same bundle id for universal purchase.
 - Release: archive, upload to App Store Connect, then TestFlight. Internal testers (people on the team, up to 100) need no review; external testers (up to 10,000, by email or a public link) need a short beta review on the first build. Test on a real iPhone before submitting.
-- Listing: 6.9 inch screenshots (1320x2868) are required; how to take them cleanly is in `stores-build.md`. App Privacy answers, age rating, review notes with the demo login, and the privacy and support addresses.
+- Listing: screenshots in one of the iPhone sizes Apple accepts; 6.9 inch (1320x2868) is the usual choice and how to take them cleanly is in `stores-build.md`. Check Apple's current screenshot specifications for the other accepted sizes. App Privacy answers, age rating, review notes with the demo login, and the privacy and support addresses.
 
 ## 9. Path E: shells around the web app
 

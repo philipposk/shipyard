@@ -16,7 +16,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/launch/references/publication-gate.md` whenev
 
 ## Apple apps
 
-When the ask is a Mac utility, an iPhone companion, or an Apple release, read `${CLAUDE_PLUGIN_ROOT}/skills/launch/references/apple-app-release-playbook.md` and follow the sections that match the requested distribution path. A Shipyard web app stays the backend and the web version; the playbook covers the native or wrapped Apple app.
+When the ask is a Mac utility, an iPhone companion, or an Apple release, read `${CLAUDE_PLUGIN_ROOT}/skills/launch/references/apple-app-release-playbook.md` and follow the sections that match the requested distribution path. When the Apple app uses a Shipyard web app as its backend or web version, the steps below (including setup in step 0) still apply, and the playbook covers the native or wrapped Apple app. A native-only app with no Shipyard backend (for example an offline Mac utility) skips step 0 and the web steps: it needs no GitHub, Vercel or Supabase setup.
 
 ## First: which app is this?
 
