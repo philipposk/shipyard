@@ -13,6 +13,14 @@ const HABITS_WHERE =
   'Codex: add it to `$CODEX_HOME/AGENTS.override.md` if that file exists, otherwise to `$CODEX_HOME/AGENTS.md` (`$CODEX_HOME` is `~/.codex` unless it is set). Create the file if it is missing, never overwrite what is there, and put the text between the lines `<!-- shipyard habits start -->` and `<!-- shipyard habits end -->`. If those lines are already there, do not add it again. Cursor: you cannot change its rules yourself, so show the text and ask the student to add it as a User Rule: in Cursor, open Customize, then Rules, and add it under User Rules (in older Cursor versions: Cursor Settings, Rules, User Rules).';
 
 export const REWRITES = [
+  // ---------- new-skill ----------
+  {
+    id: 'NS-listing',
+    file: 'new-skill/references/publish.md',
+    find: /## The developer name on the listing\n[\s\S]*$/,
+    replace:
+      "## The developer name on the listing\n\nSet the developer in every manifest the plugin has (`.claude-plugin/marketplace.json` `owner` and each entry's `author` and `homepage`, `author` and `homepage` in the `plugin.json` inside `.claude-plugin` and inside `.cursor-plugin`), with the same name and link and no email, or the plugin screens show an unknown developer. Use the student's studio or brand name and its website, not a personal name or a GitHub profile, and take the spelling from the student or their website, never from an account display name.\n\nShipyard's own listing: `6x7 Studios`, `url` `https://6x7.gr`, `homepage` `https://shipyard.6x7.gr`. The maker's own name, where one is needed, is spelled Philippos.\n\n## Check a fresh install before calling a release done\n\nInstall the plugin the way a new user would, from the default branch, with an empty home folder so nothing from your own setup helps. Then ask for each skill once by name and once with a plain sentence (for quick-sketch: \"... sketch the options\"), and check that it starts and gives a result. This only tests what is on the default branch, so test again after the merge.\n",
+  },
   // ---------- setup ----------
   {
     id: 'S2',

@@ -1,12 +1,22 @@
 {
   "name": "shipyard",
   "description": "Shipyard: build and publish real web apps with Claude Code.",
-  "owner": { "name": "Philippos" },
+  "owner": {
+    "name": "6x7 Studios",
+    "url": "https://6x7.gr"
+  },
   "plugins": [
     {
       "name": "shipyard",
       "source": "./",
-      "description": "Account setup plus a guided app builder (Next.js, Supabase, Vercel) with safety checks."
+      "description": "Account setup plus a guided app builder (Next.js, Supabase, Vercel) with safety checks.",
+      "author": {
+        "name": "6x7 Studios",
+        "url": "https://6x7.gr"
+      },
+      "homepage": "https://shipyard.6x7.gr",
+      "repository": "https://github.com/philipposk/shipyard",
+      "license": "MIT"
     }
   ]
 }
