@@ -2,7 +2,7 @@
   "name": "shipyard",
   "description": "Shipyard: build and publish real web apps with Claude Code.",
   "owner": {
-    "name": "Phillipos",
+    "name": "Philippos",
     "url": "https://github.com/philipposk/shipyard"
   },
   "plugins": [
@@ -11,7 +11,7 @@
       "source": "./",
       "description": "Account setup plus a guided app builder (Next.js, Supabase, Vercel) with safety checks.",
       "author": {
-        "name": "Phillipos",
+        "name": "Philippos",
         "url": "https://github.com/philipposk/shipyard"
       },
       "homepage": "https://github.com/philipposk/shipyard",
