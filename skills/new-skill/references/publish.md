@@ -1,6 +1,6 @@
 # Publishing
 
-Ask before each place. Push a version bump for every release; most places update from git after the first listing.
+Ask before each place. Bump the version on every release: `version` in the `plugin.json` inside `.claude-plugin` and inside `.cursor-plugin` (they must match), plus a "What changed in X.Y.Z" section in the changelog. The plugin screens decide whether there is an update from that number alone, so merged changes without a bump never reach anyone who already installed it. Most places update from git after the first listing.
 
 | Place | Who uses it | How | Automatic after the first time? |
 |---|---|---|---|
