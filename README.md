@@ -148,7 +148,7 @@ Optional extras for design (not installed for you): the free `frontend-design` p
 
 ## Safety
 
-- Your keys live in `~/.shipyard/secrets.env` on your computer. You paste them there yourself. Never paste keys into the chat.
+- Your keys live in `~/.shipyard/secrets.env` on your computer. You paste them there yourself. Best not to paste keys into the chat; if you do, the agent saves it there for you and reminds you once to replace it. Keys made for one app go into that app's `.env.local` without any question, and Shipyard keeps that file out of git.
 - A guard hook blocks your coding agent from reading that file or your `.env` files. Claude Code turns it on at install. For Codex and Cursor the installer adds it, and Codex asks you to trust it once. It is a safety net, not a vault. Shipyard scripts read keys directly and never print them.
 - Every app gets a leaked-key scan before each push and in the pull request checks.
 - Nothing is sent anywhere except to the services you sign up for (GitHub, Vercel, Supabase and any AI or email provider you add), plus the once-a-day update check, which asks GitHub's public API for the latest Shipyard version and sends nothing about you (turn it off with `SHIPYARD_NO_UPDATE_CHECK=1`). Shipyard has no telemetry.
