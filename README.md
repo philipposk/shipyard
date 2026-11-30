@@ -168,7 +168,7 @@ Ideas for the plugin all go to one place: issues on this repository with the `id
 /shipyard:idea Let the design skill import a Figma link
 ```
 
-Claude adds which app and repository you were in, the branch, and one sentence on what you were working on, files the issue, gives you the link and goes back to your task. The `idea` label is created the first time if the repository does not have it. Keep private details out: the issue can be public.
+Claude adds the name of the Shipyard app you were in (not the repository or branch, since the issue can be public) and one sentence on what you were working on, files the issue, gives you the link and goes back to your task. The `idea` label is created the first time if the repository does not have it. Keep private details out: the issue can be public.
 
 If the GitHub CLI (`gh`) is not installed or not signed in, the idea is saved to `~/.shipyard/ideas.md` instead, and Claude tells you so. Once `gh auth login` works, send the saved ones with:
 

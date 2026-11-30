@@ -27,6 +27,7 @@ Usage:
 
   --context     One sentence on what you were doing when the idea came up.
   --dir         The folder you are working in (default: the current folder). Used to name the app.
+  --with-repo   Also name the repository and branch (for your own repository; the issue can be public).
   --repo        Where to file it (default: ${DEFAULT_REPO}, or SHIPYARD_IDEA_REPO).
   --send-saved  File the ideas saved in ~/.shipyard/${IDEAS_FILE} while GitHub was out of reach.
   --json        Print the result as JSON.
@@ -44,15 +45,21 @@ export function ideaTitle(text) {
   return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, '')}…`;
 }
 
-/** Which app and repository the idea came from. Never includes a login or token from the remote. */
-export async function sourceOf(dir, run = realRun) {
-  const source = { folder: path.basename(dir) };
+/**
+ * Where the idea came from. By default only the app's Shipyard name (its slug), when the folder is a Shipyard app:
+ * the issue can be public, and a folder, repository or branch name can belong to a private or client project.
+ * `withRepo` (the maker's own use) also adds the repository and branch. Never a login or token from the remote.
+ */
+export async function sourceOf(dir, run = realRun, { withRepo = false } = {}) {
+  const source = {};
   try {
-    const config = JSON.parse((await readFile(path.join(dir, APP_CONFIG_FILE), 'utf8')).replace(/^﻿/, ''));
+    const config = JSON.parse((await readFile(path.join(dir, APP_CONFIG_FILE), 'utf8')).replace(/^\uFEFF/, ''));
     if (config && typeof config.slug === 'string') source.app = config.slug;
   } catch {
-    // Not a Shipyard app, or no marker: the folder name is enough.
+    // Not a Shipyard app: name nothing.
   }
+  if (!withRepo) return source;
+  source.folder = path.basename(dir);
   const remote = await git(run, dir, ['remote', 'get-url', 'origin']);
   if (remote.code === 0) {
     const shown = repoDisplay(remote.out);
@@ -65,13 +72,16 @@ export async function sourceOf(dir, run = realRun) {
 
 export function sourceLine(source) {
   const name = source.app ?? source.folder;
+  if (!name) return '';
   const parts = [source.repo ? `${name} (${source.repo})` : name];
   if (source.branch) parts.push(`branch \`${source.branch}\``);
   return parts.join(', ');
 }
 
 export function ideaBody({ text, context, source, date }) {
-  const lines = [String(text).trim(), '', '---', `**From:** ${sourceLine(source)}`];
+  const from = sourceLine(source);
+  const lines = [String(text).trim(), '', '---'];
+  if (from) lines.push(`**From:** ${from}`);
   if (context && String(context).trim()) lines.push(`**Working on:** ${String(context).trim()}`);
   lines.push(`**Filed:** ${date} with \`/shipyard:idea\``);
   return `${lines.join('\n')}\n`;
@@ -140,20 +150,23 @@ async function sendSaved(repo, run) {
   }
   const entries = parseSaved(text);
   const sent = [];
-  const kept = [];
+  let left = 0;
+  let rest = text;
   for (const entry of entries) {
     const r = await fileIssue({ repo, title: entry.title, body: entry.body }, run);
     if (r.ok) {
       sent.push(r.url);
+      // Take out only what was filed. Anything else in the file (an entry that no longer reads, notes) stays.
+      rest = rest.replace(entry.raw, '');
       log.ok(`Filed: ${r.url}`);
     } else {
-      kept.push(entry.raw);
+      left++;
       log.warn(`Still saved: ${entry.title} (${r.reason})`);
     }
   }
-  await writeFile(file, kept.join(''));
+  if (sent.length) await writeFile(file, rest.trim() === '' ? '' : rest);
   if (!entries.length) log.ok('No saved ideas to send.');
-  return { ok: kept.length === 0, sent, left: kept.length };
+  return { ok: left === 0, sent, left };
 }
 
 export async function main(args, { run = realRun, now = new Date() } = {}) {
@@ -164,7 +177,7 @@ export async function main(args, { run = realRun, now = new Date() } = {}) {
   if (!text) throw new UsageError('Give the idea, for example: node idea.mjs "Let the design skill import a Figma link"');
   const dir = path.resolve(args.dir ?? process.cwd());
   const date = now.toISOString().slice(0, 10);
-  const source = await sourceOf(dir, run);
+  const source = await sourceOf(dir, run, { withRepo: !!args['with-repo'] });
   const title = ideaTitle(text);
   const body = ideaBody({ text, context: args.context, source, date });
 
@@ -184,5 +197,5 @@ export async function main(args, { run = realRun, now = new Date() } = {}) {
 }
 
 if (isMain(import.meta.url)) {
-  runCli({ argv: process.argv.slice(2), spec: { string: ['context', 'dir', 'repo'], boolean: ['send-saved'] }, help: HELP, main: (args) => main(args) });
+  runCli({ argv: process.argv.slice(2), spec: { string: ['context', 'dir', 'repo'], boolean: ['send-saved', 'with-repo'] }, help: HELP, main: (args) => main(args) });
 }

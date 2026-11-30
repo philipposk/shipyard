@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { rlsSpeed, main } = await import('../scripts/rls-speed.mjs');
+(await import('../scripts/lib/log.mjs')).setQuiet(true);
+
+const REF = 'abcdefghijklmnopqrst';
+const getSecret = async () => 'sbp_test_token';
+const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+
+test('lists per-row policies and advisor findings, fails on them, sends the token only in the header', async () => {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.endsWith('/database/query')) return json(200, [{ schemaname: 'public', tablename: 'notes', policyname: 'own', cmd: 'SELECT', condition: ' auth.uid() = user_id ' }]);
+    return json(200, { lints: [{ name: 'auth_rls_initplan', detail: 'notes' }, { name: 'other', detail: 'x' }] });
+  };
+  const r = await rlsSpeed({ ref: REF }, { fetch, getSecret, sql: 'select 1' });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.policies, [{ schema: 'public', table: 'notes', policy: 'own', cmd: 'SELECT', condition: 'auth.uid() = user_id' }]);
+  assert.deepEqual(r.advisor, [{ name: 'auth_rls_initplan', detail: 'notes' }]);
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer sbp_test_token');
+  assert.ok(calls.every((c) => !c.url.includes('sbp_')));
+});
+
+test('clean project is ok', async () => {
+  const fetch = async (url) => (url.endsWith('/database/query') ? json(200, []) : json(200, { lints: [] }));
+  assert.equal((await rlsSpeed({ ref: REF }, { fetch, getSecret, sql: 'x' })).ok, true);
+});
+
+test('a refused token gives a plain message, not the server reply', async () => {
+  const fetch = async () => json(401, { message: 'secret detail' });
+  await assert.rejects(rlsSpeed({ ref: REF }, { fetch, getSecret, sql: 'x' }), (e) => /access token/.test(e.message) && !/secret detail/.test(e.message));
+});
+
+test('reads the project from the app folder and refuses a bad reference', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'rls-speed-'));
+  try {
+    writeFileSync(path.join(dir, '.shipyard-app.json'), JSON.stringify({ slug: 'notes', supabaseRef: REF }));
+    const seen = [];
+    const fetch = async (url) => { seen.push(url); return url.endsWith('/database/query') ? json(200, []) : json(200, {}); };
+    await main({ _: [dir] }, { fetch, getSecret, sql: 'x' });
+    assert.ok(seen[0].includes(`/projects/${REF}/`));
+    await assert.rejects(rlsSpeed({ ref: '../x' }, { fetch, getSecret }), /not a Supabase project reference/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('--help exits 0', () => {
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'rls-speed.mjs'), '--help'], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /slow row policies/);
+});
