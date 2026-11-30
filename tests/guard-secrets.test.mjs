@@ -28,7 +28,7 @@ const FILE_DENY = [
   ['Read', { file_path: '/work/app/.env.development.local' }],
   ['Read', { file_path: '/work/app/.ENV.LOCAL' }],
   ['Edit', { file_path: '/work/app/.env.local', old_string: 'a', new_string: 'b' }],
-  ['Write', { file_path: '/work/app/.env.local', content: 'KEY=1' }],
+  ['Write', { file_path: '/Users/me/.shipyard/secrets.env', content: 'KEY=1' }],
   ['MultiEdit', { file_path: '/work/app/.env', edits: [] }],
   ['NotebookEdit', { notebook_path: '/work/.env', new_source: '' }],
   ['Read', { file_path: '/Users/me/.shipyard/secrets.env.bak' }],
@@ -91,7 +91,7 @@ const BASH_DENY = [
   'cat .env.production',
   'cat apps/web/.env.local',
   'cat < .env.local',
-  'echo hi > .env.local',
+  'echo hi > ~/.shipyard/secrets.env',
   'cp .env.local /tmp/x',
   'source .env.local',
   '. ./.env.local',
@@ -601,7 +601,6 @@ test('video folder: key files in <app>/video/ are blocked, the example and the v
   const VIDEO_DENY = [
     tool('Read', { file_path: '/work/app/video/.env' }),
     tool('Read', { file_path: '/work/app/video/.env.local' }),
-    tool('Write', { file_path: '/work/app/video/.env', content: 'OPENAI_API_KEY=x' }),
     tool('Edit', { file_path: '/work/app/video/.env.production', old_string: 'a', new_string: 'b' }),
     tool('Grep', { pattern: 'KEY', path: '/work/app/video', glob: '.env*' }),
     tool('Glob', { pattern: 'video/.env*', path: '/work/app' }),
@@ -617,6 +616,7 @@ test('video folder: key files in <app>/video/ are blocked, the example and the v
     tool('Read', { file_path: '/work/app/video/src/scripts/launch.json' }),
     tool('Read', { file_path: '/work/app/video/README.md' }),
     tool('Write', { file_path: '/work/app/video/src/scripts/launch.json', content: '[]' }),
+    tool('Write', { file_path: '/work/app/video/.env', content: 'OPENAI_API_KEY=x' }), // writing a key is fine
     bash('ls video'),
     bash('cat video/package.json'),
     bash(`node "${ROOT}/scripts/video-setup.mjs" ./my-app`),
