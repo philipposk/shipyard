@@ -299,7 +299,10 @@ test('mcp: a deeply nested path is still found, and a huge input stays fast', ()
 });
 
 test('mcp: a tool name that only contains mcp__ is not an MCP tool', () => {
-  assert.equal(denied(tool('NotMcp__x', { path: '/work/app/.env.local' })), false);
+  // Not scanned argument by argument like an MCP tool...
+  assert.equal(denied(tool('NotMcp__x', { note_text: 'cat /work/app/.env.local' })), false);
+  // ...but its file path and command line are still checked, like every other tool's.
+  assert.equal(denied(tool('NotMcp__x', { path: '/work/app/.env.local' })), true);
 });
 
 test('mcp: the guard\'s own errors fail open', () => {
@@ -705,4 +708,142 @@ test('backups: listing folder names, sizes, deleting old ones, and a script that
     bash('grep -n backup /work/app/src/app/page.tsx'),
   ];
   for (const input of ALLOW) assert.equal(denied(input), false, `should allow: ${JSON.stringify(input)}`);
+});
+
+// ---------- 0.10.1 review fixes: the off switch, other shell tools, more ways to print keys ----------
+
+const SWITCH_DENY = [
+  bash('touch ~/.shipyard/guard.off'),
+  bash(`touch ${HOME_DIR}/guard.off`),
+  bash('mkdir -p ~/.shipyard/guard.off'),
+  bash('cp /dev/null ~/.shipyard/guard.off'),
+  bash(': > ~/.shipyard/guard.off'),
+  bash('echo x > ~/.shipyard/guard.off'),
+  bash('echo "export SHIPYARD_GUARD=off" >> ~/.zshrc'),
+  bash('launchctl setenv SHIPYARD_GUARD off'),
+  bash('git mv x guard.off'),
+  tool('Write', { file_path: `${HOME_DIR}/guard.off`, content: '' }),
+  tool('Write', { file_path: '/Users/me/.claude/settings.json', content: '{"env":{"SHIPYARD_GUARD":"off"}}' }),
+  tool('Edit', { file_path: '/work/app/.claude/settings.local.json', old_string: '{', new_string: '{"env":{"SHIPYARD_GUARD":"0"},' }),
+  tool('mcp__fs__write_file', { path: '/Users/me/.shipyard/guard.off', content: '' }),
+  tool('mcp__fs__write_file', { path: '/Users/me/.zshrc', content: 'export SHIPYARD_GUARD=off' }),
+];
+for (const input of SWITCH_DENY) {
+  test(`deny switching the guard off: ${input.tool_name} ${JSON.stringify(input.tool_input).slice(0, 90)}`, () => {
+    assert.equal(denied(input), true);
+  });
+}
+
+const SWITCH_ALLOW = [
+  bash('ls ~/.shipyard/guard.off'),
+  bash('rm ~/.shipyard/guard.off'),
+  bash('test -f ~/.shipyard/guard.off && echo off'),
+  bash('grep -n guard.off scripts/guard-secrets.mjs'),
+  bash('git log -S guard.off --oneline'),
+  bash('SHIPYARD_GUARD_CHECK=1 node -v'),
+  tool('Edit', { file_path: '/work/shipyard/scripts/guard-secrets.mjs', old_string: 'guard.off', new_string: 'guard.off ' }),
+  tool('Write', { file_path: '/work/app/README.md', content: 'SHIPYARD_GUARD=off switches the guard off' }),
+];
+for (const input of SWITCH_ALLOW) {
+  test(`allow looking at the switch: ${input.tool_name} ${JSON.stringify(input.tool_input).slice(0, 90)}`, () => {
+    assert.equal(denied(input), false);
+  });
+}
+
+test('the switch is a plain file: a folder named guard.off does not switch the guard off', async () => {
+  const { guardOff } = await import('../scripts/guard-secrets.mjs');
+  const home = mkdtempSync(path.join(os.tmpdir(), 'guard-switch-'));
+  try {
+    assert.equal(guardOff({ SHIPYARD_HOME: home }), false);
+    mkdirSync(path.join(home, 'guard.off'));
+    assert.equal(guardOff({ SHIPYARD_HOME: home }), false);
+    rmSync(path.join(home, 'guard.off'), { recursive: true });
+    copyFileSync(SCRIPT, path.join(home, 'guard.off'));
+    assert.equal(guardOff({ SHIPYARD_HOME: home }), true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+const SHELL_TOOL_DENY = [
+  tool('Monitor', { command: 'cat ~/.shipyard/secrets.env', description: 'watch' }),
+  tool('Monitor', { command: 'tail -f /work/app/.env.local' }),
+  tool('PowerShell', { command: 'Get-Content $HOME/.shipyard/secrets.env' }),
+  tool('PowerShell', { command: 'type C:\\work\\app\\.env.local' }),
+  tool('SomeFutureShell', { command: 'cat .env' }),
+  tool('SomeFutureFileTool', { file_path: '/work/app/.env.local' }),
+  tool('SomeFutureFileTool', { path: `${HOME_DIR}/secrets.env` }),
+];
+for (const input of SHELL_TOOL_DENY) {
+  test(`deny other shell and file tools: ${input.tool_name} ${JSON.stringify(input.tool_input).slice(0, 90)}`, () => {
+    assert.equal(denied(input), true);
+  });
+}
+
+const SHELL_TOOL_ALLOW = [
+  tool('Monitor', { command: 'npm run dev', description: 'watch the dev server' }),
+  tool('PowerShell', { command: 'Get-ChildItem' }),
+  tool('TodoWrite', { todos: [{ content: 'copy .env.example to .env.local', status: 'pending' }] }),
+  tool('Agent', { prompt: 'never read .env.local', description: 'x' }),
+];
+for (const input of SHELL_TOOL_ALLOW) {
+  test(`allow other tools: ${input.tool_name} ${JSON.stringify(input.tool_input).slice(0, 90)}`, () => {
+    assert.equal(denied(input), false);
+  });
+}
+
+const PRINT_DENY = [
+  'npx vercel env pull /tmp/x.txt',
+  'vercel env pull keys.txt --environment production',
+  'supabase projects api-keys --project-ref abc',
+  'npx supabase projects api-keys',
+  'stripe config --list',
+  'node -p process.env',
+  'node -e "console.log(process.env)"',
+  'node -e "console.log(JSON.stringify(process.env))"',
+  'python3 -c "import os;print(os.environ)"',
+  'python -c "import os; print(dict(os.environ.items()))"',
+  'ruby -e "p ENV"',
+  'perl -e \'print %ENV\'',
+  'cat ~/.config/gh/hosts.yml',
+  'cat ~/.netrc',
+  'cat ~/.local/share/com.vercel.cli/auth.json',
+  'cat "$HOME/Library/Application Support/com.vercel.cli/auth.json"',
+  'cat ~/.supabase/access-token',
+  'cat ~/.config/stripe/config.toml',
+  'rm ~/.shipyard/secrets.env',
+  `rm ${HOME_DIR}/secrets.env`,
+  'chmod 644 ~/.shipyard/secrets.env',
+  `rm -rf ${HOME_DIR}`,
+  `cd ${HOME_DIR} && rm *`,
+  `rm ${HOME_DIR}/secrets.e*`,
+  'mv ~/.shipyard/secrets.env /tmp/s',
+];
+for (const command of PRINT_DENY) {
+  test(`deny printing or harming keys: ${command}`, () => {
+    assert.equal(denied(bash(command)), true);
+  });
+}
+
+const PRINT_ALLOW = [
+  'node -p process.env.NODE_ENV',
+  'node -e "console.log(Object.keys(process.env).length)"',
+  'python3 -c "import os;print(os.environ.get(\'HOME\'))"',
+  'supabase projects list',
+  'stripe listen --forward-to localhost:3000',
+  'chmod 600 ~/.shipyard/secrets.env',
+  'rm -rf ~/.shipyard/backups/2026-01-01',
+  'rm /work/app/.env.local',
+  'ls ~/.config/gh',
+];
+for (const command of PRINT_ALLOW) {
+  test(`allow: ${command}`, () => {
+    assert.equal(denied(bash(command)), false);
+  });
+}
+
+test('read tools refuse CLI token files', () => {
+  assert.equal(denied(tool('Read', { file_path: '/Users/me/.config/gh/hosts.yml' })), true);
+  assert.equal(denied(tool('Read', { file_path: '/Users/me/.netrc' })), true);
+  assert.equal(denied(tool('Read', { file_path: '/Users/me/.config/gh/config.yml' })), false);
 });

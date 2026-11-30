@@ -11,6 +11,18 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(?!(Read|Edit|Write|MultiEdit|Grep|Glob|Bash|NotebookEdit)$)(?!mcp__).+",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-secrets.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

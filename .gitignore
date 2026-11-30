@@ -13,3 +13,7 @@ template/node_modules/
 
 # The maker's private word list used by tests/private-words.mjs (stays local).
 .private-words.txt
+
+# Another project's folder was once committed here by accident (as a submodule link).
+valuer-todo-site/
+docs/
