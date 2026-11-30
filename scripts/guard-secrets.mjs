@@ -267,7 +267,7 @@ export function isTokenFile(p) {
 // Reading one named value (process.env.X, os.environ['X'], os.environ.get) or only the names is fine.
 const INLINE_FLAGS = { node: ['-e', '-p', '--eval', '--print', '-pe'], bun: ['-e', '-p', '--eval', '--print'], deno: ['eval'], python: ['-c'], python3: ['-c'], ruby: ['-e'], perl: ['-e', '-E'] };
 const WHOLE_ENV = {
-  js: /(?<!Object\.keys\(\s*)\b(process\.env|Deno\.env\.toObject\(\)|Bun\.env)\b(?!\s*(\.|\[|\?\.))/,
+  js: /(?<!Object\.keys\(\s*)\b(process\.env|Bun\.env)\b(?!\s*(\.|\[|\?\.))|\bDeno\.env\.toObject\(\)/,
   python: /(?<!keys\(\s*)\bos\.environ\b(?!\s*(\.|\[))|\bos\.environ\.(items|copy|values)\b/,
   ruby: /\bENV\b(?!\s*(\[|\.fetch|\.key\?|\.keys))/,
   perl: /%ENV\b/,
@@ -565,7 +565,8 @@ function bashDenies(command, env, cwd) {
   for (const seg of segments) {
     const prog = programOf(seg.words);
     if (printsEnvironment(prog, seg.words)) return true;
-    if (!onlyTouchesName(prog) && seg.words.some((w) => isTokenFile(expandHome(w)))) return true;
+    // A CLI login file, named whole or relative to the folder the shell is in (`cd ~/.config/gh && cat hosts.yml`).
+    if (!onlyTouchesName(prog) && seg.words.some((w) => isTokenFile(expandHome(w)) || (here !== null && !w.startsWith('-') && isTokenFile(resolveDir(w, here, home) ?? '')))) return true;
 
     if (prog.name === 'cd' || prog.name === 'pushd') {
       const target = prog.args.find((a) => !a.startsWith('-') || a === '-');
@@ -765,6 +766,7 @@ function* mcpStrings(node, key = '', depth = 0, budget = { n: MCP_MAX_STRINGS })
 function mcpValueDenies(key, value, env, cwd, home) {
   const v = value.slice(0, 20_000);
   const p = norm(v).replace(/^file:\/\//i, '').replace(/^\$\{?HOME\}?(?=\/|$)/, '~');
+  if (isTokenFile(p)) return true;
   // A destination an MCP tool writes to (OpenAI's key setup asks for {targetPath: ".env.local"}): an app's own
   // .env file is fine there, just as the Write tool may create one. Reading it stays blocked.
   if (MCP_DEST_KEYS.test(key) && writableEnvFile(p, home)) return false;
@@ -855,6 +857,7 @@ export function evaluate(input, env = process.env) {
   }
 
   if (SEARCH_TOOLS.has(tool)) {
+    if (typeof ti.path === 'string' && isTokenFile(cwd && !/^([/~]|[A-Za-z]:[\\/])/.test(ti.path) ? `${norm(cwd)}/${ti.path}` : ti.path)) return deny;
     // No path means "search the current folder". If that is ~/.shipyard, it searches the keys file.
     if (cwdInHome && (typeof ti.path !== 'string' || ti.path === '')) return deny;
     // The backups folder is off limits to searches too (even a listing by pattern: use ls for names).

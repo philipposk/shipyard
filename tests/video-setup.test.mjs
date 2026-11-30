@@ -64,7 +64,10 @@ test('fresh setup: copies the engine, patches the app, installs, runs the smoke 
     for (const line of ['node_modules/', 'out/', '.env*', 'public/voice/_raw/']) assert.ok(gi.includes(line), line);
 
     const cmds = run.calls.map((c) => `${c.cmd} ${c.args.join(' ')}`);
-    assert.ok(cmds.includes('npm ci --no-audit --no-fund') || cmds.includes('npm install --no-audit --no-fund'));
+    // With the engine's lockfile: npm ci (exact versions); without one: npm install.
+    const locked = await exists(path.join(v, 'package-lock.json'));
+    assert.ok(cmds.includes(`npm ${locked ? 'ci' : 'install'} --no-audit --no-fund`));
+    assert.ok(!cmds.includes(`npm ${locked ? 'install' : 'ci'} --no-audit --no-fund`));
     assert.ok(cmds.includes('node scripts/render.mjs acme:light'));
     assert.ok(run.calls.filter((c) => c.cmd === 'npm' || c.args[0] === 'scripts/render.mjs').every((c) => c.cwd === v), 'runs inside video/');
     // nothing secret anywhere on a command line

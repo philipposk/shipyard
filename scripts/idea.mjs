@@ -117,17 +117,27 @@ export function savedEntry({ title, body, date }) {
   return `${MARK}\n## ${date}: ${title}\n\n${body}\n<!-- ${JSON.stringify({ title, body }).replace(/>/g, '\\u003e')} -->\n\n`;
 }
 
+/** The saved entries that still read, each with where it sits in the file (`start`, `end`), so it can be cut out exactly. */
 export function parseSaved(text) {
-  return String(text).split(MARK).slice(1).map((chunk) => {
+  const t = String(text);
+  const out = [];
+  let at = t.indexOf(MARK);
+  while (at !== -1) {
+    const next = t.indexOf(MARK, at + MARK.length);
+    const end = next === -1 ? t.length : next;
+    const chunk = t.slice(at + MARK.length, end);
     const m = /<!-- (\{.*\}) -->\s*$/s.exec(chunk.trim());
-    if (!m) return null;
-    try {
-      const { title, body } = JSON.parse(m[1]);
-      return typeof title === 'string' && typeof body === 'string' ? { title, body, raw: `${MARK}${chunk}` } : null;
-    } catch {
-      return null;
+    if (m) {
+      try {
+        const { title, body } = JSON.parse(m[1]);
+        if (typeof title === 'string' && typeof body === 'string') out.push({ title, body, raw: t.slice(at, end), start: at, end });
+      } catch {
+        // a damaged entry stays in the file as it is
+      }
     }
-  }).filter(Boolean);
+    at = next;
+  }
+  return out;
 }
 
 function repoFrom(args) {
@@ -151,19 +161,21 @@ async function sendSaved(repo, run) {
   const entries = parseSaved(text);
   const sent = [];
   let left = 0;
-  let rest = text;
+  const filed = [];
   for (const entry of entries) {
     const r = await fileIssue({ repo, title: entry.title, body: entry.body }, run);
     if (r.ok) {
       sent.push(r.url);
-      // Take out only what was filed. Anything else in the file (an entry that no longer reads, notes) stays.
-      rest = rest.replace(entry.raw, '');
+      filed.push(entry);
       log.ok(`Filed: ${r.url}`);
     } else {
       left++;
       log.warn(`Still saved: ${entry.title} (${r.reason})`);
     }
   }
+  // Take out only what was filed, by position, last first. Anything else (an entry that no longer reads, notes) stays.
+  let rest = text;
+  for (const e of [...filed].reverse()) rest = rest.slice(0, e.start) + rest.slice(e.end);
   if (sent.length) await writeFile(file, rest.trim() === '' ? '' : rest);
   if (!entries.length) log.ok('No saved ideas to send.');
   return { ok: left === 0, sent, left };

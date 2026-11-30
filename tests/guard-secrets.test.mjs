@@ -847,3 +847,24 @@ test('read tools refuse CLI token files', () => {
   assert.equal(denied(tool('Read', { file_path: '/Users/me/.netrc' })), true);
   assert.equal(denied(tool('Read', { file_path: '/Users/me/.config/gh/config.yml' })), false);
 });
+
+// ---------- review follow-ups ----------
+
+test('Deno.env.toObject() printed whole is refused', () => {
+  assert.equal(denied(bash('deno eval "console.log(Deno.env.toObject())"')), true);
+});
+
+test('a token file named relative to the folder the shell is in is refused', () => {
+  assert.equal(denied(bash('cd /Users/me/.config/gh && cat hosts.yml')), true);
+  assert.equal(denied({ tool_name: 'Bash', tool_input: { command: 'cat hosts.yml' }, cwd: '/Users/me/.config/gh' }), true);
+  assert.equal(denied(bash('cd /Users/me/.config/gh && ls hosts.yml')), false);
+  assert.equal(denied(bash('cd /Users/me/.config/gh && cat config.yml')), false);
+});
+
+test('Grep and MCP tools refuse CLI token files too', () => {
+  assert.equal(denied(tool('Grep', { pattern: '.', path: '/Users/me/.config/gh/hosts.yml' })), true);
+  assert.equal(denied({ tool_name: 'Grep', tool_input: { pattern: '.', path: 'hosts.yml' }, cwd: '/Users/me/.config/gh' }), true);
+  assert.equal(denied(tool('Grep', { pattern: '.', path: '/Users/me/.config/gh/config.yml' })), false);
+  assert.equal(denied(tool('mcp__fs__read_file', { path: '/Users/me/.netrc' })), true);
+  assert.equal(denied(tool('mcp__fs__read_file', { path: '/Users/me/.gitconfig' })), false);
+});

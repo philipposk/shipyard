@@ -153,3 +153,18 @@ test('the CLI prints help and the skill points at the script', () => {
   assert.match(skill, /scripts\/idea\.mjs/);
   assert.match(skill, /Never open a pull request/);
 });
+
+test('--send-saved removes the entry it filed, not an identical copy inside a damaged one', async () => {
+  const good = idea.savedEntry({ title: 'Twice', body: 'Body\n', date: '2026-11-21' });
+  writeFileSync(ideasFile, `${good}My notes after it\n${good}`);
+  try {
+    const run = fakeRun([created]);
+    const r = await idea.main({ _: [], 'send-saved': true }, { run });
+    assert.equal(r.sent.length, 1);
+    const left = readFileSync(ideasFile, 'utf8');
+    assert.equal(left, `${good}My notes after it\n`);
+    assert.equal(idea.parseSaved(left).length, 0, 'the damaged first copy is kept as it was, and not filed again');
+  } finally {
+    rmSync(ideasFile, { force: true });
+  }
+});

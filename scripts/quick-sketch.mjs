@@ -456,7 +456,12 @@ export async function main(args, deps = {}) {
   if (!(scale > 0 && scale <= 3)) throw new UsageError('--scale is a number from 0.5 to 3.');
   const sketch = await loadSketch(dir);
   const notIgnored = (deps.gitIgnores ?? gitIgnores)(sketch.folder) === false;
-  if (notIgnored) sketch.warnings.push('This folder is not in .gitignore, so the next commit would take the sketches with it. Add a line .shipyard/ to the app\'s .gitignore.');
+  if (notIgnored) {
+    const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: sketch.folder, encoding: 'utf8', timeout: 5000 }).stdout?.trim();
+    const rel = top ? path.relative(top, sketch.folder).split(path.sep).join('/') : '';
+    const rule = /(^|\/)\.shipyard(\/|$)/.test(rel) ? `${rel.slice(0, rel.indexOf('.shipyard') + '.shipyard'.length)}/` : `${rel || path.basename(sketch.folder)}/`;
+    sketch.warnings.push(`This folder is not in .gitignore, so the next commit would take the sketches with it. Add a line ${rule} to the app's .gitignore.`);
+  }
   report(sketch);
   const result = { ok: sketch.ok, folder: sketch.folder, errors: sketch.errors, warnings: sketch.warnings };
   if (!sketch.ok || command === 'check') return result;

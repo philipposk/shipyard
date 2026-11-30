@@ -16,4 +16,4 @@ template/node_modules/
 
 # Another project's folder was once committed here by accident (as a submodule link).
 valuer-todo-site/
-docs/
+/docs/

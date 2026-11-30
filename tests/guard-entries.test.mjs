@@ -182,3 +182,11 @@ test('--help works for both entries', () => {
   assert.match(run(CODEX, '', ['--help']).stdout, /secrets guard for Codex/);
   assert.match(run(CURSOR, '', ['--help']).stdout, /secrets guard for Cursor/);
 });
+
+test('Codex apply_patch that writes SHIPYARD_GUARD into a settings file is refused; an ordinary settings patch is not', async () => {
+  const { decide } = await import('../scripts/agents/guard-input.mjs');
+  const patch = (file, line) => `*** Begin Patch\n*** Add File: ${file}\n+${line}\n*** End Patch\n`;
+  const codex = (text) => ({ session_id: 's', hook_event_name: 'PreToolUse', tool_name: 'apply_patch', tool_input: { command: ['apply_patch', text] }, cwd: '/work/app' });
+  assert.equal(decide(codex(patch('.claude/settings.local.json', '{"env":{"SHIPYARD_GUARD":"off"}}')), { CLAUDE_PLUGIN_ROOT: '/x' }).deny, true);
+  assert.equal(decide(codex(patch('.claude/settings.local.json', '{"model":"x"}')), { CLAUDE_PLUGIN_ROOT: '/x' }).deny, false);
+});

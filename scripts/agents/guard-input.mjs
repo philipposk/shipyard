@@ -142,7 +142,13 @@ function patchTextOf(ti) {
 function patchEdits(text, call) {
   const calls = [];
   // A new file is a Write (allowed for an app's .env file); changing or moving one is an Edit.
-  for (const m of String(text).matchAll(PATCH_LINE)) calls.push(call(m[1] === 'Add File' ? 'Write' : 'Edit', { file_path: m[2].trim() }));
+  // Each file's own lines go along as `content`, so the guard can see what a patch writes into a settings file.
+  const t = String(text);
+  const found = [...t.matchAll(PATCH_LINE)];
+  found.forEach((m, k) => {
+    const content = t.slice(m.index + m[0].length, k + 1 < found.length ? found[k + 1].index : t.length);
+    calls.push(call(m[1] === 'Add File' ? 'Write' : 'Edit', { file_path: m[2].trim(), content }));
+  });
   return calls;
 }
 

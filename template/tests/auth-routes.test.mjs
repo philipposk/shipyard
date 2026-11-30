@@ -25,5 +25,7 @@ test("sign-up checks the request comes from this site, before creating anything"
   const origin = text.indexOf("isSameOrigin(");
   assert.ok(origin > 0, "no isSameOrigin check");
   assert.ok(origin < text.indexOf("serverSignup(email"), "the check must come before the account is made");
-  assert.ok(text.indexOf(".check(ip") < text.indexOf("serverSignup(email"), "the limit must come before the account is made");
+  const limit = text.indexOf(".check(ip");
+  assert.ok(limit >= 0, "no per-IP limit");
+  assert.ok(limit < text.indexOf("serverSignup(email"), "the limit must come before the account is made");
 });

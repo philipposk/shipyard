@@ -29,6 +29,20 @@ test('lists per-row policies and advisor findings, fails on them, sends the toke
   assert.ok(calls.every((c) => !c.url.includes('sbp_')));
 });
 
+test('a missing index on a foreign key alone fails the check', async () => {
+  const fetch = async (url) => (url.endsWith('/database/query') ? json(200, []) : json(200, { lints: [{ name: 'unindexed_foreign_keys', detail: 'notes.user_id' }] }));
+  assert.equal((await rlsSpeed({ ref: REF }, { fetch, getSecret, sql: 'x' })).ok, false);
+});
+
+test('an advisor that does not answer is not a clean result', async () => {
+  for (const advisor of [json(500, {}), { ok: true, status: 200, json: async () => { throw new Error('bad json'); } }]) {
+    const fetch = async (url) => (url.endsWith('/database/query') ? json(200, []) : advisor);
+    const r = await rlsSpeed({ ref: REF }, { fetch, getSecret, sql: 'x' });
+    assert.equal(r.ok, false);
+    assert.equal(r.advisorChecked, false);
+  }
+});
+
 test('clean project is ok', async () => {
   const fetch = async (url) => (url.endsWith('/database/query') ? json(200, []) : json(200, { lints: [] }));
   assert.equal((await rlsSpeed({ ref: REF }, { fetch, getSecret, sql: 'x' })).ok, true);

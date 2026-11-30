@@ -37,15 +37,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v$(node -p "require('./.claude-plugin/plugin.json').version")"
+          # A pushed tag is checked as pushed (check-release.mjs rejects it if the manifests disagree);
+          # on a branch the tag comes from the manifest.
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="v$(node -p "require('./.claude-plugin/plugin.json').version")"
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             echo "release=true" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event_name }}" = "push" ]; then
-            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Release only on a confirmed "no such release" (HTTP 404). Any other failed lookup stops the run,
+            # so a passing outage can never start a live ClawHub publish for a version already out.
+            set +e
+            out="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" 2>&1)"; code=$?
+            set -e
+            if [ $code -eq 0 ]; then
               echo "$TAG is already released"; echo "release=false" >> "$GITHUB_OUTPUT"
-            else
+            elif printf '%s' "$out" | grep -q 'HTTP 404'; then
               echo "release=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::Could not check whether $TAG is released: $out"; exit 1
             fi
           else
             echo "release=false" >> "$GITHUB_OUTPUT"
@@ -99,13 +112,21 @@ jobs:
           if [ "${{ github.ref_type }}" = "tag" ]; then
             gh release create "$TAG" --verify-tag --generate-notes --title "Shipyard $TAG"
           else
+            # A tag that already exists must be this checked commit, or the release would publish another one.
+            existing="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -n1 | cut -f1)"
+            if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $TAG already points at $existing, not at this commit ($GITHUB_SHA). Bump the version."; exit 1
+            fi
             # Creates tag $TAG on this commit too.
             gh release create "$TAG" --target "$GITHUB_SHA" --generate-notes --title "Shipyard $TAG"
           fi
 
   clawhub:
-    needs: [version, check]
-    if: needs.version.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
+    needs: [version, check, github-release]
+    # A real publish only after the GitHub release exists; a manual run (a preview) needs only the checks.
+    if: >-
+      always() && needs.check.result == 'success' &&
+      ((needs.version.outputs.release == 'true' && needs.github-release.result == 'success') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

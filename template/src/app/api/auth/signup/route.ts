@@ -5,10 +5,10 @@ import { createLimiter } from "@/lib/rate-limit.mjs";
 import { isSameOrigin } from "@/lib/same-origin.mjs";
 import { normalizeEmail, passwordProblem } from "@/lib/validate.mjs";
 
-// Best-effort limits, kept in memory per server instance. In starter mode this route creates confirmed accounts
-// with the server key, which skips Supabase's own sign-up limits, so it needs its own.
+// Best-effort limit, kept in memory per server instance. In starter mode this route creates confirmed accounts
+// with the server key, which skips Supabase's own sign-up limits, so it needs its own. Keyed on the caller's IP only:
+// a limit on the email would let anyone lock a person out of signing up with their own address.
 const perIp = createLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
-const perEmail = createLimiter({ windowMs: 60 * 60 * 1000, max: 5, cooldownMs: 10 * 1000 });
 
 export async function POST(request: Request) {
   // Sign-up happens on this site's own page; another site must not create accounts through it.
@@ -24,15 +24,14 @@ export async function POST(request: Request) {
 
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   const now = Date.now();
-  const blocked = [perIp.check(ip, now), perEmail.check(email, now)].find((r) => !r.ok);
-  if (blocked && !blocked.ok) {
+  const blocked = perIp.check(ip, now);
+  if (!blocked.ok) {
     return NextResponse.json(
       { error: "Too many sign-up attempts. Wait a few minutes and try again." },
       { status: 429, headers: { "Retry-After": String(blocked.retryAfterSec) } }
     );
   }
   perIp.record(ip, now);
-  perEmail.record(email, now);
 
   const result = await serverSignup(email, body.password);
   if (!result.ok) {

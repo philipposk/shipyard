@@ -49,13 +49,20 @@ export async function rlsSpeed({ ref }, { fetch = globalThis.fetch, getSecret = 
   if (!res.ok) throw new ProvisionError(apiProblem(res.status));
   const rows = await res.json().catch(() => null);
   if (!Array.isArray(rows)) throw new ProvisionError('Supabase sent back something other than a list of policies. Try again in a minute.');
+  // The advisor is the second half of the check: if it does not answer, say so rather than report a clean result.
   let lints = [];
+  let advisorChecked = false;
   const adv = await call(`${api}/advisors/performance`).catch(() => null);
-  if (adv?.ok) lints = ((await adv.json().catch(() => ({}))).lints ?? []).filter((l) => LINTS.includes(l.name));
+  const advBody = adv?.ok ? await adv.json().catch(() => null) : null;
+  if (advBody && typeof advBody === 'object') {
+    advisorChecked = true;
+    lints = (Array.isArray(advBody.lints) ? advBody.lints : []).filter((l) => LINTS.includes(l.name));
+  }
   const policies = rows.map((r) => ({ schema: r.schemaname, table: r.tablename, policy: r.policyname, cmd: r.cmd, condition: String(r.condition ?? '').trim() }));
   const advisor = lints.map((l) => ({ name: l.name, detail: l.detail ?? l.title ?? '' }));
-  const failing = policies.length + advisor.filter((l) => l.name === 'auth_rls_initplan').length;
-  return { ok: failing === 0, policies, advisor };
+  // Per-row policies and missing indexes on foreign keys fail the check; overlapping policies are only listed.
+  const failing = policies.length + advisor.filter((l) => l.name === 'auth_rls_initplan' || l.name === 'unindexed_foreign_keys').length;
+  return { ok: failing === 0 && advisorChecked, policies, advisor, advisorChecked };
 }
 
 export async function main(args, deps = {}) {
@@ -69,7 +76,8 @@ export async function main(args, deps = {}) {
   const r = await rlsSpeed({ ref }, deps);
   for (const p of r.policies) log.warn(`per-row policy ${p.schema}.${p.table} "${p.policy}" (${p.cmd}): ${p.condition}`);
   for (const l of r.advisor) log.warn(`advisor ${l.name}: ${l.detail}`);
-  if (r.policies.length + r.advisor.length === 0) log.ok('No per-row policies found.');
+  if (!r.advisorChecked) log.warn('The Supabase performance advisor did not answer, so missing indexes were not checked. Run this again in a minute.');
+  else if (r.policies.length + r.advisor.length === 0) log.ok('No per-row policies found.');
   return r;
 }
 
