@@ -8,8 +8,8 @@
 //   allow   print nothing and exit 0 (Codex's own approval flow continues)
 //
 // It fails OPEN: if anything inside it breaks, the call is allowed. Built-ins only, no network.
-import { denyOutput } from './guard-secrets.mjs';
-import { decide, logShape } from './agents/guard-input.mjs';
+import { denyOutput, keepEnvWritesOutOfGit } from './guard-secrets.mjs';
+import { decide, logShape, normalizeInput } from './agents/guard-input.mjs';
 import { readStdin, startedAs } from './agents/entry.mjs';
 
 /** What the hook prints for this stdin. Pure apart from the optional debug shape log. */
@@ -34,8 +34,17 @@ async function main() {
     );
     return;
   }
-  const r = respond(await readStdin());
+  const text = await readStdin();
+  const r = respond(text);
   if (r.stdout) process.stdout.write(r.stdout);
+  else {
+    // An allowed write into an app's .env file (a new file, >> .env.local): keep that file out of git.
+    try {
+      for (const c of normalizeInput(JSON.parse(text)).calls) await keepEnvWritesOutOfGit(c);
+    } catch {
+      // never matters for the decision
+    }
+  }
   process.exitCode = r.code;
 }
 

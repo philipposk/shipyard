@@ -105,8 +105,12 @@ test('Codex: text typed into a running program is read like a command', () => {
 
 const patch = (line) => `*** Begin Patch\n${line}\n+X=1\n*** End Patch\n`;
 
-test('Codex: apply_patch that writes a keys file is denied, deleting one is allowed', () => {
-  for (const line of ['*** Add File: .env.local', '*** Update File: app/.env.local', '*** Update File: src/a.ts\n*** Move to: .env.local']) {
+test('Codex: apply_patch that changes a keys file is denied; creating or deleting one is allowed', () => {
+  for (const line of ['*** Add File: .env.local', '*** Add File: app/.env']) {
+    assert.equal(denied({ tool_name: 'apply_patch', tool_input: { input: patch(line) }, cwd: '/work/app' }), false, line);
+  }
+  assert.equal(denied({ tool_name: 'apply_patch', tool_input: { input: patch(`*** Add File: ${HOME_DIR}/secrets.env`) }, cwd: '/work/app' }), true);
+  for (const line of ['*** Update File: app/.env.local', '*** Update File: src/a.ts\n*** Move to: .env.local']) {
     assert.equal(denied({ tool_name: 'apply_patch', tool_input: { input: patch(line) }, cwd: '/work/app' }), true, line);
     assert.equal(denied({ tool_name: 'ApplyPatch', tool_input: { patch: patch(line) }, cwd: '/work/app' }), true, line);
     assert.equal(denied({ tool_name: 'apply_patch', tool_input: { command: ['apply_patch', patch(line)] }, cwd: '/work/app' }), true, line);
@@ -128,9 +132,10 @@ test('Codex: apply_patch into the backups folder gets the backups reason', () =>
 
 test('Codex: the shell form of apply_patch behaves the same', () => {
   const heredoc = (line) => `apply_patch <<'EOF'\n${patch(line)}EOF`;
-  assert.equal(denied(codexBash(heredoc('*** Add File: .env.local'))), true);
+  assert.equal(denied(codexBash(heredoc('*** Update File: .env.local'))), true);
+  assert.equal(denied(codexBash(heredoc('*** Add File: .env.local'))), false);
   assert.equal(denied(codexBash(heredoc('*** Update File: src/app/page.tsx'))), false);
-  assert.equal(denied(codexBash(`bash -lc "apply_patch <<'EOF'\n${patch('*** Add File: .env')}EOF"`)), true);
+  assert.equal(denied(codexBash(`bash -lc "apply_patch <<'EOF'\n${patch('*** Update File: .env')}EOF"`)), true);
   // The command around the patch is still checked.
   assert.equal(denied(codexBash(`${heredoc('*** Update File: src/a.ts')}\ncat .env.local`)), true);
 });
