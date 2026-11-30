@@ -38,11 +38,46 @@ const appDir = () => {
 };
 const ghCalls = (run) => run.calls.filter((c) => c.cmd === 'gh');
 
+test('by default names only the Shipyard app, never the repository, branch or folder (the issue can be public)', async () => {
+  const dir = appDir();
+  const plain = mkdtempSync(path.join(os.tmpdir(), 'ship-idea-client-project-'));
+  try {
+    const run = fakeRun([created, created]);
+    await idea.main({ _: ['An idea'], context: 'Working.', dir }, { run, now: new Date('2026-11-21T10:00:00Z') });
+    await idea.main({ _: ['Another idea'], dir: plain }, { run, now: new Date('2026-11-21T10:00:00Z') });
+    const [app, other] = ghCalls(run);
+    assert.match(app.input, /\*\*From:\*\* salon-app\n/);
+    assert.doesNotMatch(app.input, /acme|feature\/booking/);
+    assert.doesNotMatch(other.input, /From:|client-project|acme|feature\/booking/);
+    assert.equal(run.calls.filter((c) => c.cmd === 'git').length, 0, 'no git calls without --with-repo');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(plain, { recursive: true, force: true });
+  }
+});
+
+test('--send-saved keeps every entry it did not file, including damaged ones and notes', async () => {
+  const good = idea.savedEntry({ title: 'Good one', body: 'Body\n', date: '2026-11-21' });
+  const damaged = '<!-- shipyard-idea -->\n## 2026-11-20: Cut off half way\n\nThe text stops here';
+  writeFileSync(ideasFile, `My own notes at the top\n\n${good}${damaged}`);
+  try {
+    const run = fakeRun([created]);
+    const r = await idea.main({ _: [], 'send-saved': true }, { run });
+    assert.equal(r.sent.length, 1);
+    const left = readFileSync(ideasFile, 'utf8');
+    assert.match(left, /My own notes at the top/);
+    assert.match(left, /Cut off half way/);
+    assert.doesNotMatch(left, /Good one/);
+  } finally {
+    rmSync(ideasFile, { force: true });
+  }
+});
+
 test('files an issue labelled idea with the app, branch and context, and no login from the remote', async () => {
   const dir = appDir();
   try {
     const run = fakeRun([created]);
-    const r = await idea.main({ _: ['Let', 'design', 'import a Figma link'], context: 'Adding a booking calendar.', dir }, { run, now: new Date('2026-11-21T10:00:00Z') });
+    const r = await idea.main({ _: ['Let', 'design', 'import a Figma link'], context: 'Adding a booking calendar.', dir, 'with-repo': true }, { run, now: new Date('2026-11-21T10:00:00Z') });
     assert.deepEqual(r, { ok: true, filed: true, url: 'https://github.com/philipposk/shipyard/issues/77', title: 'Let design import a Figma link' });
     const [call] = ghCalls(run);
     assert.deepEqual(call.args.slice(0, 4), ['issue', 'create', '--repo', 'philipposk/shipyard']);
@@ -117,4 +152,19 @@ test('the CLI prints help and the skill points at the script', () => {
   const skill = readFileSync(path.join(ROOT, 'skills', 'idea', 'SKILL.md'), 'utf8');
   assert.match(skill, /scripts\/idea\.mjs/);
   assert.match(skill, /Never open a pull request/);
+});
+
+test('--send-saved removes the entry it filed, not an identical copy inside a damaged one', async () => {
+  const good = idea.savedEntry({ title: 'Twice', body: 'Body\n', date: '2026-11-21' });
+  writeFileSync(ideasFile, `${good}My notes after it\n${good}`);
+  try {
+    const run = fakeRun([created]);
+    const r = await idea.main({ _: [], 'send-saved': true }, { run });
+    assert.equal(r.sent.length, 1);
+    const left = readFileSync(ideasFile, 'utf8');
+    assert.equal(left, `${good}My notes after it\n`);
+    assert.equal(idea.parseSaved(left).length, 0, 'the damaged first copy is kept as it was, and not filed again');
+  } finally {
+    rmSync(ideasFile, { force: true });
+  }
 });

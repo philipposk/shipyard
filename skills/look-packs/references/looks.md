@@ -25,7 +25,7 @@ The data for each is in `packs.json`. Every pack has a light and a dark version.
 | `--card-glass`, `--blur` | Glass only: the see-through card and its blur. Keep `surface` as the solid fallback for browsers without blur and for people who ask for less transparency |
 | `--radius`, `--radius-control`, `--radius-button` | Corners for cards, inputs and buttons |
 
-`heading` names the heading font and weight. Newsreader has no Greek or Cyrillic of its own, so pair it with a serif that does (Catchy uses Noto Serif for Greek). M PLUS Rounded 1c has Greek and Cyrillic.
+`heading` names the heading font and weight. Newsreader has no Greek or Cyrillic of its own, so pair it with a serif that does (one app uses Noto Serif for Greek). M PLUS Rounded 1c has Greek and Cyrillic.
 
 ## Making more like these
 

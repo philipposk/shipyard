@@ -32,7 +32,7 @@ Measure every main screen before and after. Any screen over budget is a finding 
 
 ## Fast tab switching (checklist)
 
-Catchy PR #127 took Home↔Actions switches from ~360 ms to ~145 ms (390x844, 4x CPU, production build). Detect each item, then fix it:
+On a real app these fixes took switches between two main tabs from ~360 ms to ~145 ms (390x844, 4x CPU, production build). Detect each item, then fix it:
 
 | Detect | Fix |
 |---|---|
@@ -45,7 +45,7 @@ Catchy PR #127 took Home↔Actions switches from ~360 ms to ~145 ms (390x844, 4x
 | Charts, editors or audio in the main bundle of a tab | `next/dynamic` with a skeleton |
 | Timings taken in `next dev` | Measure only on `next build && next start`, 4x CPU, 390 px wide, before and after |
 
-Reference (Catchy): `MobileShell`, `SidebarTree`, `MobileDrawer`, `app/*/loading.tsx`, `components/PageSkeleton.tsx`, and `lib/instant-tabs.test.ts`, a test that fails on a plain `<a>` to an app page, a missing optimistic tab, or a missing skeleton. Copy that test into the app under review.
+Add a test to the app under review that fails on a plain `<a>` to an app page, a missing optimistic tab, or a page with no `loading.tsx` skeleton.
 
 ## Privacy rules that run once per row
 
@@ -57,4 +57,4 @@ A slow screen with fast pages and few requests is often the database's privacy r
 | `(select private.is_admin())` | `is_admin()` |
 | `library_id in (select private.allowed_ids())`, where `allowed_ids()` is a `stable security definer` function with `set search_path = ''` that returns the ids the person may see | `has_access(library_id)` or any function given a column |
 
-Index every column a policy compares (`user_id`, `library_id`, `org_id`). The template's `schema-rules` test flags per-row policies in new migrations. For a live project, `node rls-speed.mjs <project-ref>` (next to this file, needs `SUPABASE_ACCESS_TOKEN`) lists per-row policies and the Supabase performance advisor's `auth_rls_initplan` and unindexed foreign key findings, and exits 1 if there are any. To time one, run as a real member inside a rolled-back transaction: `begin; set local role authenticated; select set_config('request.jwt.claims', '{"sub":"<user id>","role":"authenticated"}', true); explain analyze select * from <table>; rollback;`. When rewriting a policy, hash every visible row (`md5(string_agg(t::text, ','))`) for several users and for anon before and after, and ship only when they match.
+Index every column a policy compares (`user_id`, `library_id`, `org_id`). The template's `schema-rules` test flags per-row policies in new migrations. For a live project, `node "${CLAUDE_PLUGIN_ROOT}/scripts/rls-speed.mjs" <app folder>` (reads `SUPABASE_ACCESS_TOKEN` from the keys file itself) lists per-row policies and the Supabase performance advisor's `auth_rls_initplan` and unindexed foreign key findings, and exits 1 if there are any. To time one, run as a real member inside a rolled-back transaction: `begin; set local role authenticated; select set_config('request.jwt.claims', '{"sub":"<user id>","role":"authenticated"}', true); explain analyze select * from <table>; rollback;`. When rewriting a policy, hash every visible row (`md5(string_agg(t::text, ','))`) for several users and for anon before and after, and ship only when they match.

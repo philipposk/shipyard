@@ -17,13 +17,16 @@
 // if anything inside it breaks, the tool call is allowed. Built-ins only, no network.
 import os from 'node:os';
 import path from 'node:path';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const REASON =
   'Shipyard keeps your keys out of the chat. Use the Shipyard scripts instead (they never show the values).';
 
 const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+// Tools besides Bash that run a command line. Any other tool's `command` argument is read the same way.
+const SHELL_TOOLS = new Set(['Monitor', 'PowerShell', 'BashOutput']);
+const SHELL_KEYS = ['command', 'cmd', 'script'];
 const SEARCH_TOOLS = new Set(['Grep', 'Glob']);
 
 const norm = (p) => String(p).replace(/\\/g, '/');
@@ -243,7 +246,56 @@ function onlyTouchesName({ name, args }) {
 // Programs allowed to be pointed at the whole ~/.shipyard folder or a glob inside it.
 const DIR_OK = new Set(['ls', 'cd', 'stat', 'mkdir', 'test', '[', '[[', 'chmod', 'pwd', 'du', 'dir', 'rm']);
 
-function printsEnvironment({ name, args }, segmentWords) {
+// Files where command line tools keep their own login tokens. Reading one shows a key just like secrets.env.
+// One list, one test per entry (tests/guard-secrets.test.mjs).
+export const TOKEN_FILES = [
+  /(^|\/)\.config\/gh\/hosts\.ya?ml$/i, // GitHub CLI
+  /(^|\/)\.netrc$/i, // curl, git and others
+  /(^|\/)_netrc$/i, // the same on Windows
+  /(^|\/)com\.vercel\.cli\/(data\/)?auth\.json$/i, // Vercel CLI (Linux, macOS, Windows)
+  /(^|\/)\.supabase\/access-token$/i, // Supabase CLI
+  /(^|\/)\.config\/stripe\/config\.toml$/i, // Stripe CLI
+];
+
+/** Does this path (or a word in a command) name a CLI token file? */
+export function isTokenFile(p) {
+  const s = norm(p).replace(/^file:\/\//i, '').replace(/\/+$/, '');
+  return TOKEN_FILES.some((re) => re.test(s));
+}
+
+// Inline scripts that print the whole environment: node -p process.env, python3 -c "print(os.environ)".
+// Reading one named value (process.env.X, os.environ['X'], os.environ.get) or only the names is fine.
+const INLINE_FLAGS = { node: ['-e', '-p', '--eval', '--print', '-pe'], bun: ['-e', '-p', '--eval', '--print'], deno: ['eval'], python: ['-c'], python3: ['-c'], ruby: ['-e'], perl: ['-e', '-E'] };
+const WHOLE_ENV = {
+  js: /(?<!Object\.keys\(\s*)\b(process\.env|Bun\.env)\b(?!\s*(\.|\[|\?\.))|\bDeno\.env\.toObject\(\)/,
+  python: /(?<!keys\(\s*)\bos\.environ\b(?!\s*(\.|\[))|\bos\.environ\.(items|copy|values)\b/,
+  ruby: /\bENV\b(?!\s*(\[|\.fetch|\.key\?|\.keys))/,
+  perl: /%ENV\b/,
+};
+function inlineScriptPrintsEnv({ name, args }) {
+  const flags = INLINE_FLAGS[name];
+  if (!flags) return false;
+  const kind = name === 'node' || name === 'bun' || name === 'deno' ? 'js' : name.startsWith('python') ? 'python' : name;
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k];
+    const joined = flags.find((f) => f.startsWith('-') && a.startsWith(f) && a.length > f.length && f.length === 2);
+    const code = flags.includes(a) ? args[k + 1] : joined ? a.slice(2) : null;
+    if (typeof code === 'string' && WHOLE_ENV[kind].test(code)) return true;
+  }
+  return false;
+}
+
+function printsEnvironment(prog, segmentWords) {
+  let { name, args } = prog;
+  // `npx supabase ...`, `pnpm dlx stripe ...`: look at the tool being run.
+  if (['npx', 'pnpx', 'bunx'].includes(name) || ((name === 'pnpm' || name === 'yarn') && args[0] === 'dlx')) {
+    const rest = name === 'pnpm' || name === 'yarn' ? args.slice(1) : args;
+    const k = rest.findIndex((a) => !a.startsWith('-'));
+    if (k !== -1) {
+      name = baseName(rest[k]).replace(/@[^/]*$/, '').toLowerCase();
+      args = rest.slice(k + 1);
+    }
+  }
   if (name === 'printenv') return true;
   if (name === 'env') {
     // `env` alone prints everything; `env FOO=1 some-command` just runs a command.
@@ -256,7 +308,13 @@ function printsEnvironment({ name, args }, segmentWords) {
   if ((name === 'npm' || name === 'pnpm' || name === 'yarn') && (args[0] === 'run' || args[0] === 'run-script')) {
     if (args.slice(1).find((a) => !a.startsWith('-')) === 'env') return true;
   }
+  if (inlineScriptPrintsEnv({ name, args })) return true;
   // Tokens printed straight to the screen.
+  if (name === 'supabase') {
+    const plain = args.filter((a) => !a.startsWith('-'));
+    if (plain[0] === 'projects' && plain[1] === 'api-keys') return true; // prints the service role key
+  }
+  if (name === 'stripe' && args.find((a) => !a.startsWith('-')) === 'config' && args.some((a) => a === '--list' || a === '-l')) return true;
   if (name === 'gh') {
     const plain = args.filter((a) => !a.startsWith('-'));
     if (plain[0] === 'auth' && plain[1] === 'token') return true;
@@ -270,12 +328,14 @@ function printsEnvironment({ name, args }, segmentWords) {
     if (rest.some((a) => a === '-' || a === '--stdout' || /^\/dev\/(stdout|fd\/1)$/.test(a) || /^\/proc\/self\/fd\/1$/.test(a))) return true;
     if (segmentWords.some((w) => /^vercel(@|$)/i.test(baseName(w)))) {
       const VALUE_FLAGS = new Set(['--environment', '--git-branch', '--scope', '-S', '--token', '-t', '--cwd', '--local-config', '-A', '--global-config', '-Q']);
-      let fileGiven = false;
+      const files = [];
       for (let k = 0; k < rest.length; k++) {
         if (VALUE_FLAGS.has(rest[k])) k++;
-        else if (!rest[k].startsWith('-')) fileGiven = true;
+        else if (!rest[k].startsWith('-')) files.push(rest[k]);
       }
-      if (!fileGiven) return true;
+      if (files.length === 0) return true;
+      // Pulled into a file the guard does not protect (`vercel env pull /tmp/x.txt`), the keys could be read next.
+      if (files.some((f) => !isSensitiveName(baseName(f)))) return true;
     }
   }
   return false;
@@ -491,6 +551,7 @@ function bashDenies(command, env, cwd) {
   if (/\/proc\/[^\s'"]*\/environ/.test(raw)) return true;
 
   const segments = splitCommand(raw);
+  if (setsSwitch(segments)) return true;
   // One plain `node <plugin script>` / `npm run` / `npx next` is trusted: those handle keys
   // themselves and print no values. Anything chained or redirected is not.
   if (isTrustedInvocation(segments, env)) return false;
@@ -504,6 +565,8 @@ function bashDenies(command, env, cwd) {
   for (const seg of segments) {
     const prog = programOf(seg.words);
     if (printsEnvironment(prog, seg.words)) return true;
+    // A CLI login file, named whole or relative to the folder the shell is in (`cd ~/.config/gh && cat hosts.yml`).
+    if (!onlyTouchesName(prog) && seg.words.some((w) => isTokenFile(expandHome(w)) || (here !== null && !w.startsWith('-') && isTokenFile(resolveDir(w, here, home) ?? '')))) return true;
 
     if (prog.name === 'cd' || prog.name === 'pushd') {
       const target = prog.args.find((a) => !a.startsWith('-') || a === '-');
@@ -512,6 +575,7 @@ function bashDenies(command, env, cwd) {
       continue;
     }
 
+    if (harmsKeysFile(prog, here, home)) return true;
     if (insideHome(here) && !DIR_OK.has(prog.name)) return true;
 
     // Backups hold users' personal data: no program that could print or copy them may be pointed at that folder.
@@ -607,6 +671,66 @@ function onlyWritesEnv(words, home) {
   });
 }
 
+// ---------- the owner's off switch ----------
+
+// The guard can be switched off by the owner, by hand: a file named guard.off in ~/.shipyard, or SHIPYARD_GUARD=off
+// in the environment Claude Code starts with. The agent the guard watches must not be able to flip either one.
+const SWITCH_WORDS = /guard\.off|SHIPYARD_GUARD(?!_CHECK)/i;
+// Programs that may name the switch: they look, search or delete (deleting it turns the guard back on).
+const SWITCH_OK = new Set(['ls', 'stat', 'test', '[', '[[', 'rm', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'file', 'echo']);
+const SWITCH_GIT_OK = new Set(['grep', 'log', 'diff', 'show', 'status', 'blame']);
+// Files whose contents set the environment of a later session: Claude Code settings and shell start-up files.
+const ENV_SETTING_FILE = /(^|\/)(settings(\.local)?\.json|\.(zshrc|zshenv|zprofile|bashrc|bash_profile|profile|envrc)|config\.fish|environment\.plist)$/i;
+
+/** Does a Bash command create, write or set the switch (rather than look at it or delete it)? */
+function setsSwitch(segments) {
+  return segments.some((seg) => {
+    if (!seg.words.some((w) => SWITCH_WORDS.test(w))) return false;
+    if (seg.unsafe) return true;
+    const prog = programOf(seg.words);
+    if (prog.name === 'git') return !SWITCH_GIT_OK.has(prog.args.find((a) => !a.startsWith('-')));
+    if (prog.name === 'echo') return false; // printing the words is harmless without a redirect (redirects are unsafe above)
+    return !SWITCH_OK.has(prog.name);
+  });
+}
+
+/** A file or MCP tool call that would create the switch file or put SHIPYARD_GUARD into a settings file. */
+function writesSwitch(paths, contents) {
+  if (paths.some((p) => /guard\.off$/i.test(norm(p).replace(/\/+$/, '')))) return true;
+  return paths.some((p) => ENV_SETTING_FILE.test(norm(p))) && contents.some((c) => /SHIPYARD_GUARD(?!_CHECK)/.test(c));
+}
+
+/** Every string inside a tool_input, any depth (budgeted), with the key it sits under. */
+function* allStrings(node, key = '', depth = 0, budget = { n: MCP_MAX_STRINGS }) {
+  if (budget.n-- <= 0 || depth > MCP_MAX_DEPTH) return;
+  if (typeof node === 'string') yield [key, node];
+  else if (Array.isArray(node)) for (const x of node) yield* allStrings(x, key, depth + 1, budget);
+  else if (node && typeof node === 'object') for (const [k, x] of Object.entries(node)) yield* allStrings(x, k, depth + 1, budget);
+}
+
+// ---------- deleting or loosening the keys file ----------
+
+const HARM_PROGS = new Set(['rm', 'chmod', 'chown', 'unlink', 'shred', 'truncate', 'mv']);
+
+/** `rm ~/.shipyard/secrets.env`, `chmod 644 secrets.env`, `rm -rf ~/.shipyard`, `cd ~/.shipyard && rm *`. */
+function harmsKeysFile(prog, here, home) {
+  if (!HARM_PROGS.has(prog.name)) return false;
+  // Tightening is fine: chmod 600 / 400 / go-rwx keeps the file to its owner.
+  if (prog.name === 'chmod' && prog.args.some((a) => /^(0?[46]00|go?-r?w?x?|og?-r?w?x?|u=rw?,go?=|a-rwx,u\+rw?)$/.test(a))) return false;
+  return prog.args.some((a) => {
+    if (a.startsWith('-')) return false;
+    if (/^secrets\.env/i.test(baseName(a))) return true;
+    const dir = resolveDir(a, here, home);
+    if (dir === home) return true; // the whole folder
+    if (/[*?[{]/.test(a)) {
+      const parent = resolveDir(a.slice(0, a.lastIndexOf('/') + 1) || '.', here, home);
+      if (parent === home && globMatchesSecret(a, true)) return true;
+      if (reachesHome(a, home, here) !== null) return true;
+    }
+    return false;
+  });
+}
+
 // ---------- MCP tools ----------
 
 // MCP tools (Desktop Commander and other file or shell servers) take paths and commands in
@@ -642,6 +766,7 @@ function* mcpStrings(node, key = '', depth = 0, budget = { n: MCP_MAX_STRINGS })
 function mcpValueDenies(key, value, env, cwd, home) {
   const v = value.slice(0, 20_000);
   const p = norm(v).replace(/^file:\/\//i, '').replace(/^\$\{?HOME\}?(?=\/|$)/, '~');
+  if (isTokenFile(p)) return true;
   // A destination an MCP tool writes to (OpenAI's key setup asks for {targetPath: ".env.local"}): an app's own
   // .env file is fine there, just as the Write tool may create one. Reading it stays blocked.
   if (MCP_DEST_KEYS.test(key) && writableEnvFile(p, home)) return false;
@@ -702,6 +827,18 @@ export function evaluate(input, env = process.env) {
   const home = shipyardHome(env);
   const cwdInHome = cwd !== null && sameOrInside(cwd, home);
 
+  // The owner's off switch, through any tool (paths and contents alike).
+  try {
+    if (tool !== 'Bash') {
+      const paths = [];
+      const contents = [];
+      for (const [k, v] of allStrings(ti)) (MCP_SKIP_KEYS.test(k) ? contents : paths).push(v);
+      if (writesSwitch(paths, contents)) return deny;
+    }
+  } catch {
+    // fail open
+  }
+
   const backupsDeny = { deny: true, reason: BACKUPS_REASON };
   const backupPath = (p) => inBackups(cwd && !/^([/~$]|[A-Za-z]:[\\/])/.test(p) ? `${norm(cwd)}/${p}` : p, env);
 
@@ -710,6 +847,9 @@ export function evaluate(input, env = process.env) {
     // Shipyard makes sure git ignores the file; reading or editing it stays blocked.
     if (tool === 'Write' && typeof ti.file_path === 'string' && writableEnvFile(ti.file_path, home) && !backupPath(ti.file_path)) return allow;
     for (const key of ['file_path', 'notebook_path', 'path']) {
+      if (typeof ti[key] === 'string' && isTokenFile(ti[key])) return deny;
+    }
+    for (const key of ['file_path', 'notebook_path', 'path']) {
       if (typeof ti[key] === 'string' && isSensitiveName(baseName(ti[key]))) return deny;
       if (typeof ti[key] === 'string' && backupPath(ti[key])) return backupsDeny;
     }
@@ -717,6 +857,7 @@ export function evaluate(input, env = process.env) {
   }
 
   if (SEARCH_TOOLS.has(tool)) {
+    if (typeof ti.path === 'string' && isTokenFile(cwd && !/^([/~]|[A-Za-z]:[\\/])/.test(ti.path) ? `${norm(cwd)}/${ti.path}` : ti.path)) return deny;
     // No path means "search the current folder". If that is ~/.shipyard, it searches the keys file.
     if (cwdInHome && (typeof ti.path !== 'string' || ti.path === '')) return deny;
     // The backups folder is off limits to searches too (even a listing by pattern: use ls for names).
@@ -737,13 +878,22 @@ export function evaluate(input, env = process.env) {
 
   if (tool.startsWith('mcp__')) return mcpDenies(ti, env, cwd, home) ? deny : allow;
 
-  if (tool === 'Bash') {
-    if (typeof ti.command === 'string') {
-      const verdict = bashDenies(ti.command, env, cwd);
-      if (typeof verdict === 'string') return { deny: true, reason: verdict };
-      if (verdict) return deny;
+  // Bash, and every other tool that runs a command line (Monitor, PowerShell, ones added later).
+  for (const key of SHELL_KEYS) {
+    if (typeof ti[key] !== 'string') continue;
+    if (tool !== 'Bash' && !SHELL_TOOLS.has(tool) && key !== 'command') continue;
+    const verdict = bashDenies(ti[key], env, cwd);
+    if (typeof verdict === 'string') return { deny: true, reason: verdict };
+    if (verdict) return deny;
+  }
+  // Any other tool that takes a file path (tools added to Claude Code later).
+  if (tool !== 'Bash') {
+    for (const key of ['file_path', 'notebook_path', 'path']) {
+      if (typeof ti[key] !== 'string') continue;
+      if (isSensitiveName(baseName(ti[key])) || isTokenFile(ti[key])) return deny;
+      if (backupPath(ti[key])) return backupsDeny;
+      if (sameOrInside(ti[key], home)) return deny;
     }
-    return allow;
   }
   return allow;
 }
@@ -784,7 +934,7 @@ async function readStdin(limitMs = 3000) {
 
 // Claude Code's own tool names. A call in Claude Code's shape goes straight to evaluate(), as it always has:
 // the Codex and Cursor adapter is never loaded for it.
-const CLAUDE_TOOLS = new Set([...FILE_TOOLS, ...SEARCH_TOOLS, 'Bash']);
+const CLAUDE_TOOLS = new Set([...FILE_TOOLS, ...SEARCH_TOOLS, ...SHELL_TOOLS, 'Bash']);
 
 /** Is this payload in Claude Code's own shape (a known tool name, an object tool_input, a session folder)? */
 export function isClaudeShaped(i) {
@@ -826,7 +976,9 @@ export function guardOff(env = process.env) {
   if (/^(on|1|true|yes)$/i.test(v)) return false; // forced on (tests)
   if (/^(off|0|false|no)$/i.test(v)) return true;
   try {
-    return existsSync(path.join(shipyardHome(env), 'guard.off'));
+    // Only a plain file counts (the owner makes it with `touch`), not a folder of that name.
+    const f = path.join(shipyardHome(env), 'guard.off');
+    return existsSync(f) && statSync(f).isFile();
   } catch {
     return false;
   }

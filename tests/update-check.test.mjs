@@ -133,7 +133,7 @@ test('plugin.json adds hooks/update-check.json, which runs the check on session 
   const manifest = JSON.parse(readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
   assert.equal(manifest.hooks, './hooks/update-check.json');
   const h = JSON.parse(readFileSync(path.join(ROOT, 'hooks', 'update-check.json'), 'utf8'));
-  assert.deepEqual(Object.keys(h.hooks), ['SessionStart']);
+  assert.deepEqual(Object.keys(h.hooks).sort(), ['PreToolUse', 'SessionStart']);
   const [entry] = h.hooks.SessionStart;
   assert.equal(entry.matcher, 'startup');
   assert.equal(entry.hooks[0].type, 'command');
@@ -141,4 +141,20 @@ test('plugin.json adds hooks/update-check.json, which runs the check on session 
   assert.ok(entry.hooks[0].timeout > 0 && entry.hooks[0].timeout <= 5);
   const base = JSON.parse(readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8'));
   assert.equal(base.hooks.SessionStart, undefined, 'hooks.json must not also run it (it would run twice)');
+});
+
+// hooks/hooks.json stays byte for byte (Codex trusts it by hash), so the guard's entry for every other tool
+// (Monitor, PowerShell, tools Claude Code adds later) lives here, in the Claude-only hooks file.
+test('update-check.json also runs the guard on every tool that hooks.json does not cover, and only those', () => {
+  const h = JSON.parse(readFileSync(path.join(ROOT, 'hooks', 'update-check.json'), 'utf8'));
+  const base = JSON.parse(readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8'));
+  const [entry] = h.hooks.PreToolUse;
+  assert.match(entry.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/guard-secrets\.mjs/);
+  const extra = new RegExp(entry.matcher);
+  const covered = base.hooks.PreToolUse.map((e) => new RegExp(`^(?:${e.matcher})$`));
+  const all = ['Read', 'Edit', 'Write', 'MultiEdit', 'Grep', 'Glob', 'Bash', 'NotebookEdit', 'mcp__fs__read_file', 'Monitor', 'PowerShell', 'WebFetch', 'BashOutput', 'ReadFile', 'Bash2'];
+  for (const tool of all) {
+    const byBase = covered.some((re) => re.test(tool));
+    assert.notEqual(byBase, extra.test(tool), `${tool}: exactly one hook entry must run the guard`);
+  }
 });

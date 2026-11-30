@@ -163,3 +163,12 @@ test('getSecret returns the value; a missing one throws a friendly error naming 
   await rm(SECRETS_PATH);
   await assert.rejects(() => S.getSecret('SUPABASE_ACCESS_TOKEN'), /"supabase" step/);
 });
+
+test('setSecret keeps a value with $& and $1 exactly as given, and leaves no temp file', async () => {
+  const odd = `abc$&def$1ghi$$jkl${'z'.repeat(12)}`;
+  await S.setSecret('GROQ_API_KEY', 'first-value-xxxxxxxxxxxx');
+  await S.setSecret('GROQ_API_KEY', odd);
+  assert.equal(S.parseEnv(await readFile(SECRETS_PATH, 'utf8')).get('GROQ_API_KEY'), odd);
+  const { readdir } = await import('node:fs/promises');
+  assert.deepEqual((await readdir(path.dirname(SECRETS_PATH))).filter((n) => n.endsWith('.tmp')), []);
+});

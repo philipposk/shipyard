@@ -1,6 +1,6 @@
 ---
 name: idea
-description: "Capture an idea for improving the Shipyard plugin in one step, without leaving the current work: files a GitHub issue labelled idea on the plugin repository, with the app it came from and one sentence of context. Falls back to a local file when GitHub is out of reach. Use for \"/shipyard:idea\", \"add this to the plugin\", \"Shipyard should do this in every app\", \"note this idea for Shipyard\". Not for building the idea now (that is a separate task)."
+description: "Capture an idea for improving the Shipyard plugin in one step, without leaving the current work: files a GitHub issue labelled idea on the plugin repository, with the app name and one sentence of context. Falls back to a local file when GitHub is out of reach. Use for \"/shipyard:idea\", \"add this to the plugin\", \"Shipyard should do this in every app\", \"note this idea for Shipyard\". Not for building the idea now (that is a separate task)."
 ---
 
 # Shipyard idea
@@ -22,7 +22,7 @@ The student had a thought about the plugin while doing something else. Your whol
    node "${CLAUDE_PLUGIN_ROOT}/scripts/idea.mjs" "<the idea>" --context "<one sentence>"
    ```
 
-   The script adds the app name, repository and branch itself, labels the issue `idea` (making the label if it is missing) and prints the link. Without the GitHub CLI, or when it is not signed in, it saves the idea to `~/.shipyard/ideas.md` instead.
+   The script adds the app's Shipyard name itself (only that: no repository, branch or folder name, since the issue can be public), labels the issue `idea` (making the label if it is missing) and prints the link. Without the GitHub CLI, or when it is not signed in, it saves the idea to `~/.shipyard/ideas.md` instead.
 5. **Answer in one line** and go back to what you were doing: "Filed as an idea: <link>". If it was saved locally, say where, and that `node "${CLAUDE_PLUGIN_ROOT}/scripts/idea.mjs" --send-saved` files the saved ideas once `gh auth login` works.
 
 ## Rules
@@ -31,3 +31,4 @@ The student had a thought about the plugin while doing something else. Your whol
 - Never open a pull request, change the plugin or change the app for an idea. Ideas are sorted later, all together.
 - Several ideas in one message: one command per idea.
 - `--repo owner/name` (or `SHIPYARD_IDEA_REPO`) files somewhere else, for someone who keeps their own fork.
+- `--with-repo` also names the repository and branch. Add it only when the student asks for that and the repository is their own public one.

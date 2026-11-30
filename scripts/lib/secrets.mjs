@@ -1,7 +1,8 @@
 // The student's keys live in ~/.shipyard/secrets.env (KEY=value lines).
 // Rules: values are only ever read by code that needs to call a provider.
 // They are never printed, logged or put on a command line.
-import { readFile, writeFile, appendFile, chmod } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, chmod, rename, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { SECRETS_PATH, ensureHomeDir } from './paths.mjs';
 import { skillHint } from './agent.mjs';
 
@@ -239,14 +240,23 @@ export async function setSecret(name, value) {
   const lineRe = new RegExp(`^${name}=.*$`, 'm');
   const replaced = lineRe.test(text);
   if (replaced) {
-    text = text.replace(lineRe, `${name}=${v}`);
+    // A function, so a `$&` or `$1` in the value is kept as typed (a string replacement would expand it).
+    text = text.replace(lineRe, () => `${name}=${v}`);
   } else {
     const known = KNOWN_SECRETS.find((k) => k.name === name);
     const lead = text === '' || text.endsWith('\n') ? '' : '\n';
     const extra = known ? `\n# ${known.hint}\n${name}=${v}\n` : `\n${name}=${v}\n`;
     text = `${text}${lead}${extra}`;
   }
-  await writeFile(SECRETS_PATH, text, { mode: 0o600 });
+  // Temp file then rename, so a crash half way never leaves a cut-off keys file.
+  const tmp = `${SECRETS_PATH}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    await writeFile(tmp, text, { mode: 0o600 });
+    await rename(tmp, SECRETS_PATH);
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
   await lockDown();
   return { path: SECRETS_PATH, name, replaced };
 }

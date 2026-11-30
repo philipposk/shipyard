@@ -18,7 +18,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, bef
 - Mark the part that differs with `*` (accent). Same frame and same surrounding blocks in every option, so only the choice changes.
 - Each `note` is "Good: ... Costs: ...". Always recommend one, with `because`: one sentence naming the deciding fact.
 - A GIF only for a small visible change: 2 to 4 frames of the same blocks with one line changed.
-- Sketches are throwaway: `.shipyard/sketches/<DDMM>-<short-name>/`, never committed unless asked. Do not build the option in the same step.
+- Sketches are throwaway: `.shipyard/sketches/<DDMM>-<short-name>/`, never committed unless asked (the script warns when the app's .gitignore does not cover the folder: then add `.shipyard/` to it). Do not build the option in the same step.
 
 ## 1. Plan sketch.json
 

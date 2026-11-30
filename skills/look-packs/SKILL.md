@@ -53,7 +53,7 @@ Ask which to keep. Repeat this step after every reaction. Keep the same names be
 
 Read `references/lessons.md` first. It holds what a colour swap alone gets wrong.
 
-- **App has no picker yet:** read `skills/design/templates/theme-packs/README.md` and copy those templates. Generate the CSS and the no-flash script with `theme-packs.mjs css` and `boot`.
+- **App has no picker yet:** read `${CLAUDE_PLUGIN_ROOT}/skills/design/templates/theme-packs/README.md` and copy those templates. Generate the CSS and the no-flash script with `theme-packs.mjs css` and `boot`.
 - **App already has looks:** keep its registry and picker, and add the packs in its own shape. Map the pack's colours onto the app's existing variables instead of adding a second set. Keep each person's saved choice working.
 - Keep the app's default look unless the owner chooses another.
 - Load a new font only when its look is picked. If the app has other alphabets, confirm the font has them.
@@ -66,7 +66,7 @@ Run the app's type check, tests and production build. Then, in a browser, for ev
 - Look at a screen with the main button, a form, a list, a menu, a dialog, and a phone-width page.
 - Reload: no flash, and the choice is remembered. Light, Dark and Auto all work inside each pack.
 - Load the page in each language the app has, and confirm the heading font loaded (`document.fonts`).
-- Take new preview images for the picker from the real screens, not by hand. `skills/ux-redesign/references/shot.mjs` shows how.
+- Take new preview images for the picker from the real screens, not by hand. `${CLAUDE_PLUGIN_ROOT}/skills/ux-redesign/references/shot.mjs` shows how.
 
 Look at the screenshots yourself and fix what you see before you say anything is done.
 
