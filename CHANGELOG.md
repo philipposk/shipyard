@@ -4,6 +4,21 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+## What changed in 0.10.2
+
+Fixes from a full review of 0.10.0.
+
+- Releases happen on their own: every merge to `main` that bumps the version runs both test suites, then creates the tag `v<version>` and the GitHub release, which is what the update notice reads. Before this, nothing had been tagged since 0.8.6, so no one was told about 0.8.7 to 0.10.1. Tests now also run on every merge to `main`, and on Windows and macOS (reported, not yet required).
+- Key guard: the agent can no longer switch it off. Creating `~/.shipyard/guard.off` (or a folder of that name) or putting `SHIPYARD_GUARD` into a settings or shell start-up file is blocked; looking at the switch and deleting it are fine. Only the owner turns the guard off, by hand.
+- Key guard: shell tools other than Bash (Monitor, PowerShell, and any tool Claude Code adds later) are checked too, through a second hook entry in the Claude-only hooks file, so `hooks/hooks.json` (and the Codex trust for it) is unchanged.
+- Key guard: also blocks `vercel env pull` into a file it does not protect, `supabase projects api-keys`, `stripe config --list`, printing the whole environment from `node -p`/`-e`, `python -c`, `ruby -e` or `perl -e`, reading CLI login files (GitHub CLI, `.netrc`, Vercel, Supabase, Stripe), and deleting, moving or loosening `~/.shipyard/secrets.env`. None of this adds a prompt: it only refuses ways of showing or losing a key.
+- `/shipyard:idea` names only the Shipyard app an idea came from, never the repository, branch or folder (the issue can be public); `--with-repo` adds them for your own repository. `--send-saved` keeps every saved entry it did not file, including damaged ones.
+- New `scripts/rls-speed.mjs <app folder>` (moved from the review skill): reads the Supabase token from the keys file itself and the project from the app, with a timeout and plain errors.
+- New apps: the sign-up route has per-IP and per-email limits and a same-site check, and React is `^19.3.1` (was pinned to 19.0.0).
+- `setSecret` keeps a value with `$` in it exactly as given and writes the keys file through a temp file.
+- Design and verify tools count only the app's own Playwright, not one found through `NODE_PATH`, so their messages are true on every computer (this also fixes four tests that failed where Playwright is installed globally).
+- Clean-up: a stray submodule link (`valuer-todo-site`) and the maker's `docs/` folder are no longer shipped (a test fails if either comes back); two unused scripts removed; private project references taken out of skills; the README lists every skill (with a test); skill paths carry `${CLAUDE_PLUGIN_ROOT}`; "review my app" goes to the review skill and "settings" no longer starts setup; quick-sketch warns when `.shipyard/` is not ignored; the video engine installs with `npm ci`; ClawHub publishing lists every skill that failed instead of stopping at the first.
+
 ## What changed in 0.10.1
 
 - Saving a key where an app reads it is now invisible. Any tool or helper (an official key-setup helper, a CLI, the agent itself) may write a key into an app's own `.env.local` or other app `.env` file without a prompt or a typed "yes": a new file, `>>`/`>` redirects, `tee -a ... > /dev/null`, or a helper's `--output .env.local`. The key guard only blocks reading, editing and copying those files, and Shipyard's own `~/.shipyard/secrets.env` stays off limits as before.
