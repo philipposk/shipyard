@@ -157,6 +157,12 @@ export function splitCommand(cmd) {
       continue;
     }
     if (c === '\\' && i + 1 < s.length) {
+      // Inside double quotes a backslash escapes only $ ` " \ and a newline, as in bash: "C:\Users" keeps its backslash.
+      if (quote === '"' && !'$`"\\\n'.includes(s[i + 1])) {
+        word += c;
+        hasWord = true;
+        continue;
+      }
       word += s[++i];
       hasWord = true;
       continue;

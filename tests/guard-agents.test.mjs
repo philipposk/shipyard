@@ -255,7 +255,8 @@ test('odd input never throws and is allowed', () => {
 // ---------- 10. a second Shipyard install is trusted too ----------
 
 test('extra roots: the Codex/Cursor clone and Claude Code plugin copies are trusted', () => {
-  const other = '/opt/other-shipyard';
+  // Forward slashes, as an agent writes it, on every system.
+  const other = path.join(TMP, 'other-shipyard').replace(/\\/g, '/');
   const cmd = `node "${other}/scripts/provision-supabase.mjs" ./app/.env.local`;
   const env = { ...ENV, SHIPYARD_HOME: path.join(TMP, 'roots-home'), SHIPYARD_AGENTS_HOME: path.join(TMP, 'roots-agents'), CODEX_HOME: path.join(TMP, 'roots-codex') };
   // Without a record of the other install, the call is denied (it names a keys file).

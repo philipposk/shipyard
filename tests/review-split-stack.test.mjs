@@ -112,6 +112,8 @@ function repo(t) {
     return r.stdout;
   };
   git('init', '-q', '-b', 'main');
+  // Windows runners turn on autocrlf, which would rewrite the test files' line ends on checkout.
+  git('config', 'core.autocrlf', 'false');
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.com');
   git('config', 'commit.gpgsign', 'false');
