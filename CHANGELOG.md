@@ -4,7 +4,7 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
-## What changed in 0.10.2
+## What changed in 0.10.3
 
 Fixes from a full review of 0.10.0.
 
@@ -18,6 +18,10 @@ Fixes from a full review of 0.10.0.
 - `setSecret` keeps a value with `$` in it exactly as given and writes the keys file through a temp file.
 - Design and verify tools count only the app's own Playwright, not one found through `NODE_PATH`, so their messages are true on every computer (this also fixes four tests that failed where Playwright is installed globally).
 - Clean-up: a stray submodule link (`valuer-todo-site`) and the maker's `docs/` folder are no longer shipped (a test fails if either comes back); two unused scripts removed; private project references taken out of skills; the README lists every skill (with a test); skill paths carry `${CLAUDE_PLUGIN_ROOT}`; "review my app" goes to the review skill and "settings" no longer starts setup; quick-sketch warns when `.shipyard/` is not ignored; the video engine installs with `npm ci`; ClawHub publishing lists every skill that failed instead of stopping at the first.
+
+## What changed in 0.10.2
+
+- OpenAI's official key setup (Codex's OpenAI Developers plugin) can now save a new key into an app's `.env.local`: the key guard treats a helper's `--target <file>` like `--output`, and lets an MCP tool name an app `.env` file as its `targetPath`/`outputPath` (it no longer blocks the "confirm where to save the key" step). Git still ignores the file first; reading it, and copying or moving a file onto it, stay blocked.
 
 ## What changed in 0.10.1
 

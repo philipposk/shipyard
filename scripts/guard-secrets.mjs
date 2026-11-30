@@ -637,7 +637,7 @@ function bashDenies(command, env, cwd) {
 
 // Flags that name the file a helper writes to (never one it reads, like node's --env-file).
 // Keep in step with WRITE_FLAGS in lib/env-write.mjs (this file imports only built-ins).
-const WRITE_FLAGS = new Set(['-o', '--output', '--out', '--output-file', '--out-file', '--dest', '--destination', '--save-to', '--write-to', '--target-file']);
+const WRITE_FLAGS = new Set(['-o', '--output', '--out', '--output-file', '--out-file', '--dest', '--destination', '--save-to', '--write-to', '--target', '--target-file']);
 
 /** An app's own keys file (.env.local and friends), outside ~/.shipyard. Never secrets.env. */
 function writableEnvFile(p, home) {
@@ -739,6 +739,8 @@ function harmsKeysFile(prog, here, home) {
 const MCP_SKIP_KEYS = /^(content|contents|text|body|data|html|markdown|new_?str(ing)?|old_?str(ing)?|new_source|message|description|title|summary|prompt|comment|note)$/i;
 // Arguments that hold a command line (or a list of its words).
 const MCP_COMMAND_KEYS = /^(command|cmd|commands|script|shell|exec|args|argv|arguments|input|code)$/i;
+// Arguments that name a file the tool writes to, never one it reads (not copy/move destinations). Keep in step with lib/env-write.mjs.
+export const MCP_DEST_KEYS = /^(target|output)(_?(path|file))?$|^(save|write)_?to$/i;
 const MCP_MAX_STRINGS = 10_000;
 const MCP_MAX_DEPTH = 32;
 
@@ -763,6 +765,9 @@ function* mcpStrings(node, key = '', depth = 0, budget = { n: MCP_MAX_STRINGS })
 function mcpValueDenies(key, value, env, cwd, home) {
   const v = value.slice(0, 20_000);
   const p = norm(v).replace(/^file:\/\//i, '').replace(/^\$\{?HOME\}?(?=\/|$)/, '~');
+  // A destination an MCP tool writes to (OpenAI's key setup asks for {targetPath: ".env.local"}): an app's own
+  // .env file is fine there, just as the Write tool may create one. Reading it stays blocked.
+  if (MCP_DEST_KEYS.test(key) && writableEnvFile(p, home)) return false;
   if (isSensitiveName(baseName(p)) || sameOrInside(p, home) || /(^|\/)\.shipyard(\/|$)/.test(expandHome(p))) return true;
   // A command line, a wildcard, or anything with spaces or shell characters gets the same reading as the Bash tool.
   if (MCP_COMMAND_KEYS.test(key) || /[\s;&|<>$`*?[{(]/.test(v)) return bashDenies(v, env, cwd) !== false;
