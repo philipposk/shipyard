@@ -352,7 +352,7 @@ test('--clips makes the voices of people in the video from a spec inside video/,
     const r = await main(args({ _: [app.dir], clips: spec }), { run: realRun, readSecrets: secrets({ OPENAI_API_KEY: OPENAI }) });
     assert.equal(r.ok, true);
     assert.deepEqual(r.clips, [{ clip: 'client', seconds: 4.2, lines: 2 }]);
-    assert.match(r.json, /video\/public\/call\/clips\.json$/);
+    assert.match(r.json.replace(/\\/g, '/'), /video\/public\/call\/clips\.json$/);
     const rep = JSON.parse(await readFile(path.join(v, 'clips-report.json'), 'utf8'));
     assert.deepEqual(rep.argv, ['capture/specs/call.json']);
     assert.equal(rep.openai, OPENAI);

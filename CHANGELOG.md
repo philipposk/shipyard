@@ -4,6 +4,10 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+## What changed in 0.10.4
+
+- Tests pass on Windows: messages from `verify` show paths with `/` on every system, and the tests no longer expect `/` in paths or Unix line ends from git.
+
 ## What changed in 0.10.3
 
 Fixes from a full review of 0.10.0.

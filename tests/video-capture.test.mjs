@@ -64,7 +64,7 @@ test('records: starts the app, waits for the page, runs the capture in video/ wi
     assert.equal(r.captures[0].name, 'board-laptop-light');
     assert.deepEqual(r.captures[0].steps, ['hook', 'add']);
     assert.equal(r.captures[0].seconds, 21.4);
-    assert.match(r.captures[0].mp4, /video\/public\/capture\/board-laptop-light\.mp4$/);
+    assert.match(r.captures[0].mp4.replace(/\\/g, '/'), /video\/public\/capture\/board-laptop-light\.mp4$/);
   } finally {
     await removeDir(app.parent);
   }

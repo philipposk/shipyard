@@ -15,6 +15,9 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { stripComments, pass, failed } from './util.mjs';
 
+// A path in a message, written with / on every system (Windows' path.relative gives backslashes).
+const shown = (from, to) => path.relative(from, to).split(path.sep).join('/');
+
 const exists = async (p) => stat(p).then(() => true, () => false);
 const SKIP_DIRS = new Set(['node_modules', '.next', '.git', 'dist', 'build', 'out', '.vercel']);
 
@@ -207,7 +210,7 @@ export async function check(ctx) {
   for (const f of files) {
     for (const u of unlabeledControls(await readFile(f, 'utf8'))) {
       bad++;
-      if (bad <= 10) problems.push(`${path.relative(dir, f)}:${u.line} ${u.snippet} has no name a screen reader can read (text hidden at some sizes counts as none). Add aria-label`);
+      if (bad <= 10) problems.push(`${shown(dir, f)}:${u.line} ${u.snippet} has no name a screen reader can read (text hidden at some sizes counts as none). Add aria-label`);
     }
   }
   // 1b. ARIA roles that promise a widget the markup does not deliver (Lighthouse aria-required-children).
@@ -215,9 +218,9 @@ export async function check(ctx) {
     const code = stripComments(await readFile(f, 'utf8'));
     const lists = (code.match(/role\s*=\s*["']tablist["']/g) ?? []).length;
     const tabs = (code.match(/role\s*=\s*["']tab["']/g) ?? []).length;
-    if (lists && !tabs) problems.push(`${path.relative(dir, f)} has role="tablist" but no role="tab" children. Use real tabs (tab, tabpanel, aria-selected, arrow keys) or drop the role and use plain buttons with aria-pressed`);
+    if (lists && !tabs) problems.push(`${shown(dir, f)} has role="tablist" but no role="tab" children. Use real tabs (tab, tabpanel, aria-selected, arrow keys) or drop the role and use plain buttons with aria-pressed`);
     const menus = (code.match(/role\s*=\s*["']menu["']/g) ?? []).length;
-    if (menus && !/role\s*=\s*["']menuitem/.test(code)) problems.push(`${path.relative(dir, f)} has role="menu" but no role="menuitem" children. Drop the role or add the items`);
+    if (menus && !/role\s*=\s*["']menuitem/.test(code)) problems.push(`${shown(dir, f)} has role="menu" but no role="menuitem" children. Drop the role or add the items`);
   }
   if (bad > 10) problems.push(`...and ${bad - 10} more links or buttons without a name`);
   if (!bad) details.push(`${files.length} component files: every link and button has a name`);
@@ -229,7 +232,7 @@ export async function check(ctx) {
     const css = stripComments(await readFile(f, 'utf8'));
     for (const m of css.matchAll(/@keyframes\s+([\w-]+)\s*\{([\s\S]*?\})\s*\}/g)) {
       const props = [...m[2].matchAll(/([a-z-]+)\s*:/g)].map((x) => x[1]).filter((p) => SLOW.test(p) && p !== 'transform' && p !== 'opacity');
-      if (props.length) warnings.push(`${path.relative(dir, f)} @keyframes ${m[1]} animates ${[...new Set(props)].join(', ')}. Animate transform and opacity only (e.g. a scaled pseudo-element instead of border)`);
+      if (props.length) warnings.push(`${shown(dir, f)} @keyframes ${m[1]} animates ${[...new Set(props)].join(', ')}. Animate transform and opacity only (e.g. a scaled pseudo-element instead of border)`);
     }
   }
 
@@ -252,7 +255,7 @@ export async function check(ctx) {
   const hasLock = await exists(path.join(dir, 'package-lock.json'));
   for (const wf of workflows) {
     const text = await readFile(wf, 'utf8');
-    const rel = path.relative(dir, wf);
+    const rel = shown(dir, wf);
     for (const [, local] of text.matchAll(/uses:\s*['"]?(\.\/[^\s'"#]+)/g)) {
       if (!(await exists(path.join(dir, local)))) problems.push(`${rel} uses ${local}, which does not exist in the repo, so the job fails before it starts`);
     }
@@ -288,7 +291,7 @@ export async function check(ctx) {
   const authRoutes = await walk(path.join(srcDir, 'app', 'api', 'auth'), (n) => /^route\.(ts|js|mjs)$/.test(n));
   for (const f of authRoutes) {
     const code = stripComments(await readFile(f, 'utf8'));
-    if (/process\.env\.\w+!/.test(code)) problems.push(`${path.relative(dir, f)} reads env vars with "!", so it throws a 500 when they are not set (preview, CI). Check them and answer cleanly (no user, or 503 with a message)`);
+    if (/process\.env\.\w+!/.test(code)) problems.push(`${shown(dir, f)} reads env vars with "!", so it throws a 500 when they are not set (preview, CI). Check them and answer cleanly (no user, or 503 with a message)`);
   }
 
   // 5. Zoom, robots.txt, description, accent text in dark mode.
@@ -298,16 +301,16 @@ export async function check(ctx) {
   ];
   for (const f of pageFiles) {
     const code = await readFile(f, 'utf8');
-    if (zoomLock(code)) problems.push(`${path.relative(dir, f)} stops pinch-zoom (maximumScale 1 / user-scalable=no). Remove it: people with low vision must be able to zoom (Lighthouse meta-viewport)`);
+    if (zoomLock(code)) problems.push(`${shown(dir, f)} stops pinch-zoom (maximumScale 1 / user-scalable=no). Remove it: people with low vision must be able to zoom (Lighthouse meta-viewport)`);
   }
   const rootLayout = pageFiles.find((f) => path.relative(srcDir, f) === path.join('app', 'layout.tsx'));
   if (rootLayout) {
     const code = stripComments(await readFile(rootLayout, 'utf8'));
-    if (/export\s+const\s+metadata/.test(code) && !/\bdescription\s*:/.test(code) && !/generateMetadata/.test(code)) problems.push(`${path.relative(dir, rootLayout)} metadata has no description, so search results show random page text (Lighthouse meta-description)`);
+    if (/export\s+const\s+metadata/.test(code) && !/\bdescription\s*:/.test(code) && !/generateMetadata/.test(code)) problems.push(`${shown(dir, rootLayout)} metadata has no description, so search results show random page text (Lighthouse meta-description)`);
   }
   for (const f of pageFiles.filter((p) => p.endsWith('index.html'))) {
     const html = await readFile(f, 'utf8');
-    if (/<head/i.test(html) && !/<meta\s+[^>]*name=["']description["']/i.test(html)) problems.push(`${path.relative(dir, f)} has no <meta name="description">, so search results show random page text (Lighthouse meta-description)`);
+    if (/<head/i.test(html) && !/<meta\s+[^>]*name=["']description["']/i.test(html)) problems.push(`${shown(dir, f)} has no <meta name="description">, so search results show random page text (Lighthouse meta-description)`);
   }
   const vercel = await readJson(path.join(dir, 'vercel.json'));
   const catchAll = (vercel?.rewrites ?? []).some((r) => /index\.html$/.test(r.destination ?? '') && /^\/\(\.\*\)$|^\/:path\*$|^\/\(\(\?!/.test(r.source ?? ''));
@@ -318,7 +321,7 @@ export async function check(ctx) {
     if (!found) problems.push('vercel.json rewrites every path to index.html and there is no public/robots.txt, so /robots.txt returns the app page and search engines read it as invalid (Lighthouse robots-txt). Add public/robots.txt');
   }
   for (const f of styles) {
-    for (const d of darkAccentText(await readFile(f, 'utf8'))) problems.push(`${path.relative(dir, f)} uses color: var(--${d.token}) as text but in dark mode ${d.fg} on ${d.bg} is only ${d.ratio}:1. Add a lighter --${d.token}-text for dark (e.g. color-mix toward the text colour) and use it for text`);
+    for (const d of darkAccentText(await readFile(f, 'utf8'))) problems.push(`${shown(dir, f)} uses color: var(--${d.token}) as text but in dark mode ${d.fg} on ${d.bg} is only ${d.ratio}:1. Add a lighter --${d.token}-text for dark (e.g. color-mix toward the text colour) and use it for text`);
   }
 
   // 6. Search and launch.
@@ -331,14 +334,14 @@ export async function check(ctx) {
     if (!isPrivate && !(await anyOf(['sitemap.ts', 'sitemap.js', 'sitemap.xml'].map((n) => path.join(appDir, n)).concat(path.join(pub, 'sitemap.xml'))))) warnings.push('No sitemap (src/app/sitemap.ts). List the real public pages so search engines find them');
     if (rootLayout) {
       const code = stripComments(await readFile(rootLayout, 'utf8'));
-      if (!/metadataBase|canonical/.test(code)) warnings.push(`${path.relative(dir, rootLayout)} sets no metadataBase or canonical, so share images get relative URLs and duplicate addresses compete. Set metadataBase from the lowercase site URL and alternates.canonical per page`);
+      if (!/metadataBase|canonical/.test(code)) warnings.push(`${shown(dir, rootLayout)} sets no metadataBase or canonical, so share images get relative URLs and duplicate addresses compete. Set metadataBase from the lowercase site URL and alternates.canonical per page`);
     }
     if (!isPrivate) {
       // Only the root layout and home page: admin, auth, reset-password and preview pages are noindex on purpose.
       const roots = (await readdir(appDir).catch(() => [])).filter((n) => /^(layout|page)\.(tsx|jsx|ts|js)$/.test(n)).map((n) => path.join(appDir, n));
       for (const f of roots) {
         const code = stripComments(await readFile(f, 'utf8'));
-        if (/\bindex\s*:\s*false|["']noindex/.test(code) && !/SITE_PRIVATE|isPrivate/.test(code)) warnings.push(`${path.relative(dir, f)} hard-codes noindex for the whole site or home page although the app is not marked private. Remove it at launch, or use the private switch (a noindex left on from beta keeps it out of Google)`);
+        if (/\bindex\s*:\s*false|["']noindex/.test(code) && !/SITE_PRIVATE|isPrivate/.test(code)) warnings.push(`${shown(dir, f)} hard-codes noindex for the whole site or home page although the app is not marked private. Remove it at launch, or use the private switch (a noindex left on from beta keeps it out of Google)`);
       }
     }
   }
@@ -357,7 +360,7 @@ export async function check(ctx) {
     ...(await walk(path.join(srcDir, 'lib'), (n) => /\.(ts|js|mjs)$/.test(n) && !/\.test\./.test(n))),
   ];
   for (const f of serverFiles) {
-    for (const e of eagerClients(await readFile(f, 'utf8'))) warnings.push(`${path.relative(dir, f)}:${e.line} builds a ${e.what} client at the top of the file, so \`next build\` fails wherever that key is missing (previews, CI). Create it inside a function on first use`);
+    for (const e of eagerClients(await readFile(f, 'utf8'))) warnings.push(`${shown(dir, f)}:${e.line} builds a ${e.what} client at the top of the file, so \`next build\` fails wherever that key is missing (previews, CI). Create it inside a function on first use`);
   }
   const apiDir = path.join(dir, 'api');
   if (await exists(apiDir)) {
@@ -368,7 +371,7 @@ export async function check(ctx) {
       const hits = [];
       for (const f of apiFiles.filter((p) => /\.(m?js|ts|mts)$/.test(p))) {
         const bare = extensionlessImports(await readFile(f, 'utf8'));
-        if (bare.length) hits.push(`${path.relative(dir, f)} (${bare.slice(0, 2).join(', ')})`);
+        if (bare.length) hits.push(`${shown(dir, f)} (${bare.slice(0, 2).join(', ')})`);
       }
       if (hits.length) warnings.push(`${hits.length} file(s) in api/ import relative paths with no extension: ${hits.slice(0, 3).join('; ')}${hits.length > 3 ? '; ...' : ''}. In an ESM package the deployed function fails with ERR_MODULE_NOT_FOUND; write the .js extension (also for .ts sources)`);
     }
