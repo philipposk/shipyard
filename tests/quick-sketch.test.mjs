@@ -546,3 +546,22 @@ test('loadSketch with blocks: bad blocks, a bad accent and a file named like a d
   const warn = await qs.loadSketch(await folder('nobecause', { title: 'x', recommended: 1, options: [{ name: 'A', blocks: ['title a'] }, { name: 'B', blocks: ['title b'] }] }, {}));
   assert.match(warn.warnings.join(), /Add "because"/);
 });
+
+test('warns when the sketch folder is not ignored by git, and only then', async () => {
+  const { gitIgnores } = await import('../scripts/quick-sketch.mjs');
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const os = (await import('node:os')).default;
+  const p = (await import('node:path')).default;
+  const { spawnSync } = await import('node:child_process');
+  const repo = mkdtempSync(p.join(os.tmpdir(), 'sketch-git-'));
+  try {
+    spawnSync('git', ['init', '-q'], { cwd: repo });
+    const folder = p.join(repo, '.shipyard', 'sketches', 'x');
+    mkdirSync(folder, { recursive: true });
+    assert.equal(gitIgnores(folder), false);
+    writeFileSync(p.join(repo, '.gitignore'), '.shipyard/\n');
+    assert.equal(gitIgnores(folder), true);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});

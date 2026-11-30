@@ -135,7 +135,9 @@ export async function main(args, deps = {}) {
     log.step(4, total, 'The video packages are already installed.');
   } else {
     log.step(4, total, 'Installing the video packages. This downloads a few hundred MB once, so it can take a few minutes...');
-    const inst = await run('npm', ['install', '--no-audit', '--no-fund'], { cwd: videoDir, quiet: !!args.json, timeoutMs: 20 * 60_000 });
+    // The engine ships a lockfile: npm ci installs exactly those versions (npm install could pick newer ones).
+    const locked = await pathExists(path.join(videoDir, 'package-lock.json'));
+    const inst = await run('npm', [locked ? 'ci' : 'install', '--no-audit', '--no-fund'], { cwd: videoDir, quiet: !!args.json, timeoutMs: 20 * 60_000 });
     if (inst.code !== 0) {
       result.install = 'failed';
       throw new ProvisionError(

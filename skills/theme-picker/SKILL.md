@@ -7,8 +7,6 @@ description: "Let users of an app pick their own colours: preset themes plus a f
 
 > Part of the Shipyard plugin. It needs the full plugin installed (https://github.com/philipposk/shipyard/blob/main/INSTALL.md): its scripts and key guard do not work on their own.
 
-Reference build: Catchy PR #132 (`lib/custom-theme.ts`, `lib/color.ts`, `components/ColorPicker.tsx`, `components/ThemeEditor.tsx`).
-
 Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, before any other step, and follow it. The rules below only add to it.
 
 ## 1. Make every colour a CSS variable first

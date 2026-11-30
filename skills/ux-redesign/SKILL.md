@@ -63,7 +63,7 @@ Send: the index link or screenshots, the step-count table, and a short "what cha
 
 See `references/patterns.md`, "Pitfalls". Check each before saying a PR is ready.
 
-## 8. Lessons from the first phone test (Catchy v2, Oct 2026)
+## 8. Lessons from the first phone test (a real app, Oct 2026)
 
 - **Legacy widgets leak into the new layout.** Anything mounted outside React (a vendored chat bubble on `<body>`, a shadow-DOM host) survives the layout switch, so you get two AIs on screen. Call the widget's own `destroy()` on unmount, *and* add a CSS backstop scoped to the new layout (`html[data-layout="v2"] #widget-root{display:none!important}`). Test it by asserting both exist.
 - **Sheets must be keyboard-safe.**

@@ -1,6 +1,6 @@
 ---
 name: setup
-description: First-time Shipyard setup. Connects GitHub, Vercel and Supabase, stores keys safely, saves defaults. Use for "setup", "get started", "connect my accounts", "settings", or when new-app says setup is not done.
+description: First-time Shipyard setup. Connects GitHub, Vercel and Supabase, stores keys safely, saves defaults. Use for "setup", "get started", "connect my accounts", "Shipyard settings", or when new-app says setup is not done.
 ---
 
 # Shipyard setup

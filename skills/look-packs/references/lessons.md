@@ -1,6 +1,6 @@
 # Lessons
 
-From making these packs on a real app (Catchy, Nov 2026). A star means a test or script guards it.
+From making these packs on a real app (Nov 2026). A star means a test or script guards it.
 
 ## What people say, and what to change
 
@@ -20,13 +20,13 @@ From making these packs on a real app (Catchy, Nov 2026). A star means a test or
 - Colours written directly into styles survive a token change. Search for the old hex values and for glows in the page background.
 - A main button can use a different rule from the others. "+ New" kept the old colour until it was named directly. Check the buttons you care about one by one.
 - The recording dot used the button colour, so changing buttons would have turned it green. Status colours get their own variables.
-- A variable with an old purpose may have other users. Catchy's `--violet-*` also coloured notifications and marketing text, so making it dark to fix an avatar would have hidden that text. Search for every use, and give the new purpose its own variable.
+- A variable with an old purpose may have other users. One app's `--violet-*` also coloured notifications and marketing text, so making it dark to fix an avatar would have hidden that text. Search for every use, and give the new purpose its own variable.
 - Yellow fails with white text. Very light buttons carry dark text, and links need another colour.
 - A stale `.next` folder can fail a type check after a big pull. Delete it and build again before you suspect your change.
 
 ## How to work
 
-- Read the latest main branch first. The first review of Catchy judged a checkout 45 commits behind, proposed things that already existed and guessed the wrong setting.
+- Read the latest main branch first. The first review of one app judged a checkout 45 commits behind, proposed things that already existed and guessed the wrong setting.
 - When someone says they prefer "the one in Settings", find the exact words in the code and the setting. Look (colours) and layout (where things are) can be two separate settings.
 - Mockups can be wrong about the app. Say what was only drawn, and what was seen running.
 - Test headings with real text in each alphabet the app has, and confirm with `document.fonts` that the font loaded.

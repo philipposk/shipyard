@@ -32,7 +32,7 @@ Measure every main screen before and after. Any screen over budget is a finding 
 
 ## Fast tab switching (checklist)
 
-Catchy PR #127 took Home↔Actions switches from ~360 ms to ~145 ms (390x844, 4x CPU, production build). Detect each item, then fix it:
+On a real app these fixes took switches between two main tabs from ~360 ms to ~145 ms (390x844, 4x CPU, production build). Detect each item, then fix it:
 
 | Detect | Fix |
 |---|---|
@@ -45,7 +45,7 @@ Catchy PR #127 took Home↔Actions switches from ~360 ms to ~145 ms (390x844, 4x
 | Charts, editors or audio in the main bundle of a tab | `next/dynamic` with a skeleton |
 | Timings taken in `next dev` | Measure only on `next build && next start`, 4x CPU, 390 px wide, before and after |
 
-Reference (Catchy): `MobileShell`, `SidebarTree`, `MobileDrawer`, `app/*/loading.tsx`, `components/PageSkeleton.tsx`, and `lib/instant-tabs.test.ts`, a test that fails on a plain `<a>` to an app page, a missing optimistic tab, or a missing skeleton. Copy that test into the app under review.
+Add a test to the app under review that fails on a plain `<a>` to an app page, a missing optimistic tab, or a page with no `loading.tsx` skeleton.
 
 ## Privacy rules that run once per row
 

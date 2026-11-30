@@ -1,6 +1,6 @@
 ---
 name: new-app
-description: Build and publish a new web app, or bring an existing app up to the full Shipyard standard (secrets, data rules, tests, deploy, legal pages, and a proposed look). Use for "new app", "build me an app", "make a website", "publish my app", "upgrade my app", "review my app", "review an existing app", "run Shipyard on this app", or "improve this app". If the folder has no .shipyard-app.json, follow references/upgrade.md. Do not stop.
+description: Build and publish a new web app, or bring an existing app up to the full Shipyard standard (secrets, data rules, tests, deploy, legal pages, and a proposed look). Use for "new app", "build me an app", "make a website", "publish my app", "upgrade my app", "bring my app up to the Shipyard standard", or "run Shipyard on this app". Not for a code review of an app (use review). If the folder has no .shipyard-app.json, follow references/upgrade.md. Do not stop.
 ---
 
 # Shipyard new app

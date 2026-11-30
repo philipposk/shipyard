@@ -98,7 +98,7 @@ Updates are automatic once the user turns on auto-update for the shipyard market
 
 ## If something goes wrong
 
-- `node: command not found`, or Node older than 20: see "Check the prerequisites".
+- `node: command not found`, or Node older than 22: see "Check the prerequisites".
 - The installer says a folder "Shipyard did not make" is in the way: tell the user its name and ask before moving anything.
 - No network: tell the user, and run the same command again when they say it is back.
 - Anything else: show the user the message, and point them to https://github.com/philipposk/shipyard/issues. Do not improvise around errors by editing files by hand.
