@@ -342,6 +342,9 @@ test('mentionsSecretFile ignores look-alikes', () => {
 test('splitCommand splits chains, pipes and substitutions', () => {
   assert.deepEqual(splitCommand('a b && c | d; e').map((s) => s.words), [['a', 'b'], ['c'], ['d'], ['e']]);
   assert.deepEqual(splitCommand('echo "a b" \'c d\'')[0].words, ['echo', 'a b', 'c d']);
+  // Like bash: inside double quotes a backslash stays unless it escapes $ ` " \ (Windows paths keep their backslashes).
+  assert.deepEqual(splitCommand('node "C:\\a\\b.mjs" "x\\"y" a\\b')[0].words, ['node', 'C:\\a\\b.mjs', 'x"y', 'ab']);
+  assert.equal(evaluate({ tool_name: 'Bash', tool_input: { command: 'cat "C:\\app\\.env.local"' } }).deny, true);
   const subst = splitCommand('ls $(cat x)');
   assert.equal(subst[0].unsafe, true);
   assert.deepEqual(subst[1].words, ['cat', 'x']);

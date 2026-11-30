@@ -7,6 +7,7 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 ## What changed in 0.10.4
 
 - Tests pass on Windows: messages from `verify` show paths with `/` on every system, and the tests no longer expect `/` in paths or Unix line ends from git.
+- Windows: the key guard reads a quoted path like `"C:\Users\me\shipyard/scripts/x.mjs"` as bash does, so Shipyard's own scripts are no longer refused there. Saving the profile or a key retries for a moment when Windows briefly holds the file, instead of failing.
 
 ## What changed in 0.10.3
 

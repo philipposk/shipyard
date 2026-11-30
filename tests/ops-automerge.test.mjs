@@ -6,10 +6,11 @@ import { mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { TEMPLATES, ROOT } from './ops-helpers.mjs';
 
 const SCRIPT = path.join(TEMPLATES, '.github', 'ops', 'automerge-check.mjs');
-const M = await import(SCRIPT);
+const M = await import(pathToFileURL(SCRIPT).href);
 
 const file = (filename, additions = 3, deletions = 1, extra = {}) => ({ filename, additions, deletions, ...extra });
 const pr = (over = {}) => ({ author: 'someone', labels: ['automerge'], files: [file('src/components/Card.tsx')], filesComplete: true, ...over });
@@ -87,7 +88,7 @@ test('risky paths: the sign-in code, the guards, the modules that use the server
 });
 
 test('risky paths: every file allowed to use the server key is covered (the lists must not drift apart)', async () => {
-  const { SERVER_KEY_ALLOWED } = await import(path.join(ROOT, 'scripts', 'verify', 'server-key.mjs'));
+  const { SERVER_KEY_ALLOWED } = await import(pathToFileURL(path.join(ROOT, 'scripts', 'verify', 'server-key.mjs')).href);
   assert.ok(SERVER_KEY_ALLOWED.length > 0);
   for (const entry of SERVER_KEY_ALLOWED) {
     const file = `src/${entry}`;

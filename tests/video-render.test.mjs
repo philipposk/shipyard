@@ -70,7 +70,7 @@ test('renders one cut: runs the engine\'s render script in video/, reports files
     const [x] = r.renders;
     assert.equal(x.name, 'launch-light-nomusic');
     assert.match(x.mp4.replace(/\\/g, '/'), /video\/out\/launch-light-nomusic\.mp4$/);
-    assert.match(x.sheet, /video\/out\/sheet-launch-light-nomusic\.jpg$/);
+    assert.match(x.sheet.replace(/\\/g, '/'), /video\/out\/sheet-launch-light-nomusic\.jpg$/);
     assert.deepEqual(x.volume, { meanDb: -20, maxDb: -2 });
     const render = run.calls.find((c) => c.cmd === 'node');
     assert.deepEqual(render.args, ['scripts/render.mjs', 'launch:light']);

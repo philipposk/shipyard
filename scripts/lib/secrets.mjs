@@ -1,8 +1,9 @@
 // The student's keys live in ~/.shipyard/secrets.env (KEY=value lines).
 // Rules: values are only ever read by code that needs to call a provider.
 // They are never printed, logged or put on a command line.
-import { readFile, writeFile, appendFile, chmod, rename, rm } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, chmod, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
+import { replaceFile } from './replace-file.mjs';
 import { SECRETS_PATH, ensureHomeDir } from './paths.mjs';
 import { skillHint } from './agent.mjs';
 
@@ -252,7 +253,7 @@ export async function setSecret(name, value) {
   const tmp = `${SECRETS_PATH}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     await writeFile(tmp, text, { mode: 0o600 });
-    await rename(tmp, SECRETS_PATH);
+    await replaceFile(tmp, SECRETS_PATH);
   } catch (err) {
     await rm(tmp, { force: true }).catch(() => {});
     throw err;

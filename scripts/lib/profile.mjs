@@ -2,6 +2,7 @@
 // Keys we don't know about are kept when saving (newer plugin versions may add some).
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
+import { replaceFile } from './replace-file.mjs';
 import { PROFILE_PATH, ensureHomeDir } from './paths.mjs';
 
 /** Setup steps, in the order the setup skill walks through them. */
@@ -70,7 +71,7 @@ export async function saveProfile(profile) {
   const tmp = `${PROFILE_PATH}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     await writeFile(tmp, `${JSON.stringify(profile, null, 2)}\n`, { mode: 0o600 });
-    await rename(tmp, PROFILE_PATH);
+    await replaceFile(tmp, PROFILE_PATH);
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;

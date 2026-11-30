@@ -33,7 +33,8 @@ test('adds the name to the app config and the value to .env.local (private file)
   const env = await readFile(path.join(dir, '.env.local'), 'utf8');
   assert.match(env, new RegExp(`^GROQ_API_KEY=${GROQ}$`, 'm'));
   assert.ok(!env.includes('DEEPGRAM'));
-  assert.equal((await stat(path.join(dir, '.env.local'))).mode & 0o777, 0o600);
+  // Windows has no Unix file modes.
+  if (process.platform !== 'win32') assert.equal((await stat(path.join(dir, '.env.local'))).mode & 0o777, 0o600);
   await rm(dir, { recursive: true, force: true });
 });
 

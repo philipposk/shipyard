@@ -45,7 +45,7 @@ test('counts prompts, lines, tokens once per reply, cost per model and time per 
 });
 
 test('the chat folder matches how Claude Code names it', () => {
-  assert.equal(chatsFolderFor('/Users/me/apps/recipe_box', '/H'), path.join('/H', '.claude', 'projects', '-Users-me-apps-recipe-box'));
+  assert.equal(chatsFolderFor('/Users/me/apps/recipe_box', '/H'), path.join('/H', '.claude', 'projects', `${process.platform === 'win32' ? `${path.resolve('/')[0]}-` : ''}-Users-me-apps-recipe-box`));
 });
 
 test('CLI writes BUILD-STORY.md and the JSON for a showcase', async () => {

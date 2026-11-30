@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { ROOT, TEMPLATES } from './ops-helpers.mjs';
 
 const read = (rel) => readFile(path.join(TEMPLATES, ...rel.split('/')), 'utf8');
@@ -171,7 +172,7 @@ test('automerge.yml: the trigger, who may use it, and the single script it runs'
 });
 
 test('the automerge script has every risky path from the spec, and merges only with --auto --squash', async () => {
-  const mod = await import(path.join(TEMPLATES, '.github', 'ops', 'automerge-check.mjs'));
+  const mod = await import(pathToFileURL(path.join(TEMPLATES, '.github', 'ops', 'automerge-check.mjs')).href);
   for (const p of [
     'supabase/', 'src/proxy.ts', 'src/app/api/auth/', 'src/lib/auth/', 'src/lib/supabase/', 'src/lib/billing/',
     'src/app/api/billing/', 'src/app/api/account/', '.github/', 'package.json', 'next.config.ts',

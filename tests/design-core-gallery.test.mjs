@@ -5,7 +5,7 @@ import { mkdtemp, rm, readFile, writeFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const tmp = await mkdtemp(path.join(os.tmpdir(), 'shipyard-design-gallery-'));
 process.env.SHIPYARD_HOME = path.join(tmp, 'home');
@@ -227,7 +227,7 @@ test('gallery --real: uses real screenshots when the renderer returns them, fall
   const html = renderGalleryHtml({ looks, appName: 'Recipe Box', shots });
   assert.equal((html.match(/<img class="on-light"/g) ?? []).length, 16, 'phone + computer per look');
   assert.equal((html.match(/<img class="on-dark"/g) ?? []).length, 16);
-  assert.ok(html.includes('src="file:///tmp/shots/calm-blue-phone-light.png"'));
+  assert.ok(html.includes(`src="${pathToFileURL(path.resolve('/tmp/shots/calm-blue-phone-light.png')).href}"`));
   assert.ok(!html.includes('class="rep rep-phone"'));
   assert.match(html, /real screenshots of your app/);
   assert.match(html, /Your app on a phone/);
