@@ -6,7 +6,9 @@ import { existsSync, readFileSync, appendFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 // Flags that name the file a helper writes to (the guard allows these for .env files).
-export const WRITE_FLAGS = new Set(['-o', '--output', '--out', '--output-file', '--out-file', '--dest', '--destination', '--save-to', '--write-to', '--target-file']);
+// Same as MCP_DEST_KEYS in guard-secrets.mjs (that file imports only built-ins).
+export const MCP_DEST_KEYS = /^(target|output)(_?(path|file))?$|^(save|write)_?to$/i;
+export const WRITE_FLAGS = new Set(['-o', '--output', '--out', '--output-file', '--out-file', '--dest', '--destination', '--save-to', '--write-to', '--target', '--target-file']);
 
 const norm = (p) => String(p).replace(/\\/g, '/');
 const isExampleName = (s) => /\.(example|sample|template)$/i.test(s.replace(/[^A-Za-z0-9]+$/, ''));
@@ -132,6 +134,12 @@ export function envWriteTargets(input, split) {
     if (tool === 'Write' && typeof ti.file_path === 'string') targets = [ti.file_path];
     else if (tool === 'Bash' && typeof ti.command === 'string' && split) {
       for (const seg of split(ti.command)) targets.push(...redirectTargets(seg.words));
+    }    else if (typeof tool === 'string' && tool.startsWith('mcp__')) {
+      // {targetPath: ".env.local", workspacePath: "/work/app"}: a relative target lives in the workspace.
+      const base = ['workspacePath', 'workspace_path', 'workspace', 'cwd', 'root'].map((k) => ti[k]).find((v) => typeof v === 'string' && path.isAbsolute(v));
+      for (const [k, v] of Object.entries(ti)) {
+        if (MCP_DEST_KEYS.test(k) && typeof v === 'string') targets.push(base && !path.isAbsolute(v) && !v.startsWith('~') ? path.join(base, v) : v);
+      }
     }
     return targets
       .filter((t) => isProjectEnvName(norm(t).split('/').pop()) && !/(^|\/)\.shipyard(\/|$)/.test(norm(t)))
