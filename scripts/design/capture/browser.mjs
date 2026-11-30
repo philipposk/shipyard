@@ -2,7 +2,7 @@
 // plugin itself needs no dependencies). Shared by render-previews, design-from-url and design-icons.
 import { createRequire } from 'node:module';
 import { access, readdir, stat } from 'node:fs/promises';
-import { constants as fsConstants } from 'node:fs';
+import { constants as fsConstants, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -16,6 +16,12 @@ export class BrowserError extends Error {
 }
 
 export const NEEDS_INSTALL = 'The app has no node_modules folder yet. Run npm install in your app folder first, then try again.';
+
+/** Is `file` inside `dir`? (Both real paths.) */
+export function isInside(file, dir) {
+  const rel = path.relative(dir, file);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
 
 async function isDir(p) {
   try {
@@ -31,6 +37,9 @@ export async function loadPlaywright(appDirInput) {
   if (!(await isDir(path.join(appDir, 'node_modules')))) throw new BrowserError(NEEDS_INSTALL, 'no-node-modules');
   try {
     const req = createRequire(path.join(appDir, 'package.json'));
+    // Only the app's own copy counts. Node also looks in NODE_PATH and global folders, and a Playwright found
+    // there is not one the app will have on another computer (or in CI).
+    if (!isInside(realpathSync(req.resolve('playwright')), realpathSync(appDir))) throw new Error('not the app\'s own');
     const mod = req('playwright');
     if (mod?.chromium) return mod;
   } catch {

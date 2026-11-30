@@ -2,6 +2,7 @@
 // Uses the app's own Playwright (npm install in the app). Takes two screenshots into .shipyard/screens/.
 import { createRequire } from 'node:module';
 import { mkdir } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { joinUrl, pass, failed, skip } from './util.mjs';
 
@@ -12,6 +13,9 @@ const SHOW_MAX = 5;
 function loadPlaywright(appDir) {
   try {
     const req = createRequire(path.join(appDir, 'package.json'));
+    // Only the app's own copy: one Node finds through NODE_PATH or a global folder is not part of the app.
+    const rel = path.relative(realpathSync(appDir), realpathSync(req.resolve('playwright')));
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
     const mod = req('playwright');
     return mod?.chromium ? mod : null;
   } catch {

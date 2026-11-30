@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { realpathSync } from 'node:fs';
 import { run as realRun } from './lib/run.mjs';
 import * as log from './lib/log.mjs';
 import { runCli, isMain, resolveAppDir, ProvisionError } from './provision/common.mjs';
@@ -93,7 +94,10 @@ export async function main(args, deps = {}) {
     throw new ProvisionError(`There is no capture file at video/capture/${name}.mjs yet. Write it first (one record() call per take), as the video skill's footage guide shows.`);
   }
   try {
-    createRequire(path.join(videoDir, 'capture', 'record.mjs')).resolve('playwright');
+    // Only a copy inside the app counts, not one Node finds through NODE_PATH or a global folder.
+    const found = realpathSync(createRequire(path.join(videoDir, 'capture', 'record.mjs')).resolve('playwright'));
+    const rel = path.relative(realpathSync(appDir), found);
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('not the app\'s own');
   } catch {
     throw new ProvisionError('Playwright (the tool that drives the browser) is not installed where the capture can find it. Run npm install in the app folder (Shipyard apps include it), then try again.');
   }

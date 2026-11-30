@@ -1,4 +1,4 @@
-# What this does: on every pull request, GitHub runs the plugin's own tests on a clean computer:
+# What this does: on every pull request (and every merge to main), GitHub runs the plugin's own tests on a clean computer:
 # the secrets guard, the key scan, the setup and provisioning scripts, the app template's tests,
 # and a check that hooks.json and the plugin files are well formed.
 # A green tick on the pull request means they all passed. Only merge a pull request when it is green.
@@ -7,6 +7,8 @@ name: Tests
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -68,3 +70,28 @@ jobs:
       - name: Release check
         if: ${{ !cancelled() }}
         run: node scripts/check-release.mjs
+
+  # Windows and macOS: the plugin's own tests on Node 22. The audience includes Windows beginners and there is
+  # Windows-only code (scripts/lib/run.mjs, path handling in the guard). Reported, but not yet required to pass:
+  # a red result here is a bug to fix, not a reason to hold a merge.
+  other-os:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Git identity for the tests
+        run: |
+          git config --global user.email "ci@example.com"
+          git config --global user.name "CI"
+          git config --global init.defaultBranch main
+      - name: Plugin tests
+        shell: bash
+        run: node --test tests/*.test.mjs
