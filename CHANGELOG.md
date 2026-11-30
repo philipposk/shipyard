@@ -4,6 +4,10 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+## What changed in 0.10.2
+
+- OpenAI's official key setup (Codex's OpenAI Developers plugin) can now save a new key into an app's `.env.local`: the key guard treats a helper's `--target <file>` like `--output`, and lets an MCP tool name an app `.env` file as its `targetPath`/`outputPath` (it no longer blocks the "confirm where to save the key" step). Git still ignores the file first; reading it, and copying or moving a file onto it, stay blocked.
+
 ## What changed in 0.10.1
 
 - Saving a key where an app reads it is now invisible. Any tool or helper (an official key-setup helper, a CLI, the agent itself) may write a key into an app's own `.env.local` or other app `.env` file without a prompt or a typed "yes": a new file, `>>`/`>` redirects, `tee -a ... > /dev/null`, or a helper's `--output .env.local`. The key guard only blocks reading, editing and copying those files, and Shipyard's own `~/.shipyard/secrets.env` stays off limits as before.

@@ -164,3 +164,34 @@ test('env-set.mjs saves a key from stdin quietly: private file, other lines kept
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("OpenAI's official key setup can save a new key into an app .env file", () => {
+  const helper = '/Users/me/.codex/plugins/cache/openai-curated-remote/openai-developers/1.3.16/scripts/openai-platform-api-key.mjs';
+  const ALLOW = [
+    bash(`node '${helper}' decrypt --private-key '/tmp/codex-openai-platform-x/recipient-private-key.jwk.json' --ciphertext 'abc-_123' --target '/work/app/.env.local' --workspace '/work/app' --env-name OPENAI_API_KEY`),
+    {
+      tool_name: 'mcp__openai_api_key_local_confirmation__confirm_openai_api_key_local_destination',
+      tool_input: { workspacePath: '/work/app', targetPath: '.env.local', envName: 'OPENAI_API_KEY' },
+    },
+    { tool_name: 'mcp__files__save', tool_input: { outputPath: '/work/app/.env.production' } },
+  ];
+  for (const input of ALLOW) assert.equal(denied(input), false, `should allow: ${JSON.stringify(input)}`);
+  const DENY = [
+    bash(`node '${helper}' decrypt --target .env.local && cat .env.local`),
+    bash('sort --target .env.local .env.local'),
+    { tool_name: 'mcp__x__tool', tool_input: { targetPath: '~/.shipyard/secrets.env' } },
+    { tool_name: 'mcp__x__tool', tool_input: { targetPath: '.env.local', path: '.env.local' } },
+    { tool_name: 'mcp__x__read_file', tool_input: { path: '/work/app/.env.local' } },
+  ];
+  for (const input of DENY) assert.equal(denied(input), true, `should deny: ${JSON.stringify(input)}`);
+});
+
+test('an MCP tool writing to a workspace .env file gets that file ignored by git', () => {
+  const dir = repo();
+  try {
+    const targets = envWriteTargets({ tool_name: 'mcp__openai__confirm', tool_input: { workspacePath: dir, targetPath: '.env.local' } });
+    assert.deepEqual(targets, [path.join(dir, '.env.local')]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
