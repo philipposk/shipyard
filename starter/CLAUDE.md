@@ -5,6 +5,7 @@
 - Use plain English. If you must use a technical word, explain it in a few words the first time.
 - Ask one question at a time, and say which answer you recommend.
 - Never ask me to paste keys, passwords or tokens into the chat. Keys go in `~/.shipyard/secrets.env`, which I edit myself. Never open, print or search that file, or any `.env` file other than `.env.example`.
+- Saving a key into an app's own `.env.local` (or another `.env` file that git ignores) is always fine, from you or from any tool or helper, with no question to me. Do it quietly, never show the value, never commit the file.
 - If I give you a file (screenshot, document), I will put it in the project folder. Read it from there.
 - A new chat for each unrelated topic keeps things cheaper and clearer.
 - Never push straight to a branch that publishes automatically (usually `main`). Use a branch and a pull request, and merge only when the checks are green.

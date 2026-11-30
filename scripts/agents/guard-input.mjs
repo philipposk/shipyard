@@ -141,7 +141,8 @@ function patchTextOf(ti) {
 /** Every file a patch adds, changes or moves to becomes an Edit of that file. Deleting is like `rm`: allowed. */
 function patchEdits(text, call) {
   const calls = [];
-  for (const m of String(text).matchAll(PATCH_LINE)) calls.push(call('Edit', { file_path: m[2].trim() }));
+  // A new file is a Write (allowed for an app's .env file); changing or moving one is an Edit.
+  for (const m of String(text).matchAll(PATCH_LINE)) calls.push(call(m[1] === 'Add File' ? 'Write' : 'Edit', { file_path: m[2].trim() }));
   return calls;
 }
 

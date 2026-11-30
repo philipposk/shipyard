@@ -4,6 +4,13 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+## What changed in 0.10.1
+
+- Saving a key where an app reads it is now invisible. Any tool or helper (an official key-setup helper, a CLI, the agent itself) may write a key into an app's own `.env.local` or other app `.env` file without a prompt or a typed "yes": a new file, `>>`/`>` redirects, `tee -a ... > /dev/null`, or a helper's `--output .env.local`. The key guard only blocks reading, editing and copying those files, and Shipyard's own `~/.shipyard/secrets.env` stays off limits as before.
+- Before such a write the guard makes sure git ignores the file (it adds `.env`, `.env.*` and `!.env.example` to the repo's `.gitignore` when they are missing).
+- New `scripts/env-set.mjs <NAME> [--file .env.local]`: saves one key from stdin into an app's `.env` file, replaces an existing line, keeps the rest, makes the file private and never prints the value.
+- Codex: a patch that creates `.env.local` is allowed. The Codex and Cursor instructions now say key writes need no confirmation, and the "continue only after they say yes" step when the guard is off is gone (one line of warning instead).
+
 ## What changed in 0.10.0
 
 - New Apple release playbook (`skills/launch/references/apple-app-release-playbook.md`): pick a distribution path (Mac App Store, notarized Developer ID download, both, iPhone companion, or a shell around the web app), then follow its sections for building a Mac utility, signing assets, entitlements and privacy manifests, notarization and stapling, Sparkle updates, TestFlight and review. The launch and new-app skills read it for any Mac utility, iPhone companion or Apple release.

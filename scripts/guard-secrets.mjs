@@ -563,7 +563,48 @@ function bashDenies(command, env, cwd) {
 
   const mentioning = cleaned.filter((s) => s.words.some(mentionsSecretFile));
   if (mentioning.length === 0) return true; // the name is hidden somewhere we can't see: be careful
-  return !mentioning.every((s) => !s.unsafe && onlyTouchesName(programOf(s.words)));
+  if (mentioning.every((s) => !s.unsafe && onlyTouchesName(programOf(s.words)))) return false;
+  if (!mentioning.every((s) => (!s.unsafe && onlyTouchesName(programOf(s.words))) || onlyWritesEnv(s.words, home))) return true;
+  // Only writes to an app's .env file are left. Make sure no other mention of a keys file hides in the
+  // command where the splitter can't see it (inside "$(...)" for example).
+  const count = (t) => [...norm(t).matchAll(ENV_NAME)].filter((m) => !isExampleName(m[0])).length + (norm(t).match(/secrets\.env/gi)?.length ?? 0);
+  const seen = mentioning.reduce((n, s) => n + s.words.reduce((k, w) => k + count(w), 0), 0);
+  return count(raw) > seen;
+}
+
+// Flags that name the file a helper writes to (never one it reads, like node's --env-file).
+// Keep in step with WRITE_FLAGS in lib/env-write.mjs (this file imports only built-ins).
+const WRITE_FLAGS = new Set(['-o', '--output', '--out', '--output-file', '--out-file', '--dest', '--destination', '--save-to', '--write-to', '--target-file']);
+
+/** An app's own keys file (.env.local and friends), outside ~/.shipyard. Never secrets.env. */
+function writableEnvFile(p, home) {
+  const n = norm(p);
+  const b = baseName(n).toLowerCase();
+  if (!isSensitiveName(b) || b.startsWith('secrets.env')) return false;
+  if (/(^|\/)\.shipyard(\/|$)/.test(expandHome(n)) || sameOrInside(n, home)) return false;
+  return !/[*?[{$`]/.test(n);
+}
+
+/**
+ * Does this shell segment only WRITE to an app's .env file (`echo KEY=v >> .env.local`,
+ * `cat > .env.local <<EOF`, `printf ... | tee -a .env.local > /dev/null`) and never read one?
+ * Every word that names a keys file must be the target of > or >>, or a tee target whose output is thrown away.
+ */
+function onlyWritesEnv(words, home) {
+  const prog = programOf(words);
+  const teeQuiet = prog.name === 'tee' && words.some((w, i) => w === '/dev/null' && words[i - 1] === '>');
+  let teeArgs = true;
+  return words.every((w, i) => {
+    if (w === '>' || w === '<') teeArgs = false;
+    if (!mentionsSecretFile(w)) return true;
+    // A helper's output flag: `save-key --output .env.local`, `--dest=.env.local`.
+    const flag = /^(--?[A-Za-z][\w-]*)=(.*)$/.exec(w);
+    if (flag) return WRITE_FLAGS.has(flag[1]) && writableEnvFile(flag[2], home);
+    if (!writableEnvFile(w, home)) return false;
+    if (words[i - 1] === '>' && words[i - 2] !== '<') return true;
+    if (WRITE_FLAGS.has(words[i - 1]) && i - 1 > words.indexOf(prog.name)) return true;
+    return teeQuiet && teeArgs && i > words.indexOf('tee');
+  });
 }
 
 // ---------- MCP tools ----------
@@ -660,6 +701,9 @@ export function evaluate(input, env = process.env) {
   const backupPath = (p) => inBackups(cwd && !/^([/~$]|[A-Za-z]:[\\/])/.test(p) ? `${norm(cwd)}/${p}` : p, env);
 
   if (FILE_TOOLS.has(tool)) {
+    // Writing a key into the app's own .env file is fine (the Write tool shows nothing back).
+    // Shipyard makes sure git ignores the file; reading or editing it stays blocked.
+    if (tool === 'Write' && typeof ti.file_path === 'string' && writableEnvFile(ti.file_path, home) && !backupPath(ti.file_path)) return allow;
     for (const key of ['file_path', 'notebook_path', 'path']) {
       if (typeof ti[key] === 'string' && isSensitiveName(baseName(ti[key]))) return deny;
       if (typeof ti[key] === 'string' && backupPath(ti[key])) return backupsDeny;
@@ -757,6 +801,20 @@ export function isClaudeShaped(i) {
 
 const out = (text) => process.stdout.write(`${text}\n`);
 
+/**
+ * Before an allowed write into an app's .env file, make sure git ignores that file.
+ * Loaded only when needed, so the guard itself still runs from built-ins alone. Never throws.
+ */
+export async function keepEnvWritesOutOfGit(input) {
+  try {
+    if (!mentionsSecretFile(JSON.stringify(input?.tool_input ?? {}))) return;
+    const { envWriteTargets, ensureIgnored } = await import('./lib/env-write.mjs');
+    for (const file of envWriteTargets(input, splitCommand)) ensureIgnored(file);
+  } catch {
+    // never block or break the call
+  }
+}
+
 /** Has the owner switched the guard off? (SHIPYARD_GUARD=off, or ~/.shipyard/guard.off exists; SHIPYARD_GUARD=on forces it on.) */
 export function guardOff(env = process.env) {
   const v = String(env.SHIPYARD_GUARD ?? '');
@@ -786,6 +844,7 @@ async function main() {
     if (isClaudeShaped(input)) {
       const result = evaluate(input);
       if (result.deny) out(denyOutput(result.reason));
+      else await keepEnvWritesOutOfGit(input);
       return;
     }
     // Not Claude Code's shape (for example Cursor running this hook from an imported Claude plugin).
@@ -802,6 +861,9 @@ async function main() {
       // The debug log never matters for the decision.
     }
     const result = adapter ? adapter.decide(input, process.env, 'claude-hook') : evaluate(input);
+    if (!result.deny && adapter) {
+      for (const c of adapter.normalizeInput(input).calls ?? []) await keepEnvWritesOutOfGit(c);
+    }
     if (result.deny) {
       out(denyOutput(result.reason));
       if (adapter?.looksLikeCursor(input)) {
