@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "scope": "Repair photo edge and caption rendering in the beta worktrees. No PR, merge, deployment, or real member media.",
+  "delivery": "beta-only",
+  "targets": [
+    {
+      "app": "album",
+      "branch": "beta/photo-evidence",
+      "revision": "2222222222222222222222222222222222222222",
+      "stage": "local"
+    },
+    {
+      "app": "kiosk",
+      "branch": "beta/photo-evidence",
+      "revision": "3333333333333333333333333333333333333333",
+      "stage": "local"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "ALBUM-EDGE",
+      "critical": true,
+      "outcome": "The crop follows the visible print edge without adding a pale border.",
+      "change": "Correct the oblique corner mask.",
+      "preserve": "Keep the intentional frame preset and export.",
+      "surfaces": [
+        "album/upload/member",
+        "album/camera/member",
+        "kiosk/recording/member"
+      ],
+      "checks": [
+        {
+          "surface": "album/upload/member",
+          "state": "pass",
+          "evidence": {
+            "revision": "2222222222222222222222222222222222222222",
+            "stage": "local",
+            "environment": "Chromium, 390×844, pinned synthetic fixture",
+            "method": "Open the oblique image at 390 px and compare the crop edge and export.",
+            "observed": "No halo in either test crop; intentional frame and export still match.",
+            "artifact": "artifacts/QA-21",
+            "observer": "QA reviewer"
+          }
+        },
+        {
+          "surface": "album/camera/member",
+          "state": "pending",
+          "reason": "Synthetic upload is not a camera check; rerun a moving image on a permission-enabled device."
+        },
+        {
+          "surface": "kiosk/recording/member",
+          "state": "na",
+          "reason": "The kiosk is recording-only and never calls the photo cropper."
+        }
+      ]
+    },
+    {
+      "id": "ALBUM-CAPTION",
+      "critical": false,
+      "outcome": "A saved caption is shown once in album detail.",
+      "change": "Remove the duplicate line.",
+      "preserve": "Keep the visible caption and its accessible name.",
+      "surfaces": [
+        "album/upload/member"
+      ],
+      "checks": [
+        {
+          "surface": "album/upload/member",
+          "state": "pass",
+          "evidence": {
+            "revision": "2222222222222222222222222222222222222222",
+            "stage": "local",
+            "environment": "Chromium, 390×844, pinned synthetic fixture",
+            "method": "Save a caption and reopen its detail page.",
+            "observed": "One visible caption; screen-reader name remains.",
+            "artifact": "artifacts/QA-22",
+            "observer": "QA reviewer"
+          }
+        }
+      ]
+    }
+  ],
+  "failures": [
+    {
+      "criterion": "ALBUM-EDGE",
+      "surface": "album/upload/member",
+      "kind": "product",
+      "status": "resolved",
+      "rootCause": "The oblique mask extended across the edge by one rounded corner.",
+      "fix": "Use the sampled polygon edge for the final mask.",
+      "before": {
+        "state": "fail",
+        "revision": "1111111111111111111111111111111111111111",
+        "stage": "local",
+        "environment": "Chromium, 390×844, pinned synthetic fixture",
+        "method": "Open the oblique image at 390 px and compare the crop edge and export.",
+        "observed": "A pale border appears on the upper edge.",
+        "artifact": "artifacts/QA-20",
+        "observer": "QA reviewer"
+      },
+      "reruns": [
+        {
+          "state": "pass",
+          "revision": "2222222222222222222222222222222222222222",
+          "stage": "local",
+          "environment": "Chromium, 390×844, pinned synthetic fixture",
+          "method": "Open the oblique image at 390 px and compare the crop edge and export.",
+          "observed": "The edge is clear; frame and export still pass.",
+          "artifact": "artifacts/QA-21",
+          "observer": "QA reviewer"
+        }
+      ]
+    },
+    {
+      "criterion": "ALBUM-EDGE",
+      "surface": "album/camera/member",
+      "kind": "unconfirmed",
+      "status": "open",
+      "next": "Use a permission-enabled phone to move the sample print and record the mask after reacquisition.",
+      "reruns": [
+        {
+          "state": "skip",
+          "reason": "Physical camera device was not available in this run."
+        }
+      ]
+    }
+  ],
+  "priorArt": [
+    {
+      "source": "Existing crop component in the fictional Album repository; license and asset manifest in that repo.",
+      "fit": "Keeps the same 2D canvas path and introduces no dependency or model.",
+      "reason": "Reuse the geometry helper but not the old rounded-corner assumption.",
+      "decision": "adapt",
+      "codeLicense": "cleared",
+      "assetLicense": "na",
+      "licenseEvidence": "Owner authorized the existing helper; no example images, weights, or other assets are copied."
+    }
+  ]
+}
