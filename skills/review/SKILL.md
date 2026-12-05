@@ -32,6 +32,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, bef
 - Never change the deploy build pipeline (build script, deploy workflow, hosting settings) during a review or a cleanup.
 - Commits, pushes, pull requests and merges: ask first, once per action. Never push to `main`. Merge one pull request at a time, and only after the one before it deployed and passed its smoke test.
 - A helper's "fixed" or "passed" is a lead, not proof. Re-check before saying done, and say what was not checked.
+- Use `references/continuity.md` for substantial reviews, handoffs and red-test repairs. Read any current acceptance ledger before reviewing. It must distinguish each affected app, mode and role, including checks of the behavior that must stay unchanged.
 
 ## Steps
 
@@ -43,12 +44,12 @@ Read `references/workflows.md` before step 3: it says how to run the helper work
 4. **Content gaps** (at the same time as 3). Compare what shipped with what the home page, help, privacy page, onboarding, `llms.txt`, structured data, manifest and README say, in every language the app has. In a Shipyard app whose `src/lib/constants.ts` exports `BRAND`, the app's name, tagline, description and contact email come only from there: a typed-in copy anywhere (a page, an email, metadata, a phone or desktop shell file) is a finding, because the next rename misses it. Where the app has them, `npm run check:design` (`hard-coded-brand`) and `npm run sync:brand -- --check` catch most of them; an older app without them gets the upgrade proposed, not a finding. In any other app, list the copies of the name as a content gap. The privacy page must name every new kind of data captured and every outside AI or email service it goes to.
 5. **Decide.** Read the confirmed list. Choose sensible defaults for the decisions it needs and write them down; move big or risky changes to the open-items doc instead of fixing them now. Show the student the list, worst first, one line of user impact each with its `id`, and ask which to fix (recommend: all confirmed, minus the deferred ones).
 6. **Fix.** `node "${CLAUDE_PLUGIN_ROOT}/scripts/review/plan-waves.mjs" <review.json> --repo <worktree> --strong <areas> --skip <ids of deferred findings>` splits the fixes into waves that never share a file and leaves out what step 5 deferred; then run the fix workflow. Findings under "unverified" (their skeptic failed) get checked by hand first. If a helper dies halfway, start a new one that first reads that batch's partial diff.
-7. **Review the fixes.** Run the diff review with the changed files grouped by area, new untracked files included. Never skip this: fixes bring new bugs. Rerun any area whose reviewer failed.
+7. **Review the fixes.** Run the diff review with the changed files grouped by area, new untracked files included. Give the reviewer the ledger, if used, and inspect its least-supported claim and failure receipts. Never skip this: fixes bring new bugs. Rerun any area whose reviewer failed.
 8. **Check.** Type check, every test suite and a full build must pass. Then the local production check in `references/ship.md`. For a Shipyard app, also run `node "${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs" <app folder>`. Then measure every main screen on a throttled phone (`references/speed.md`), signed out and signed in; a screen over budget is a finding to fix now, with before and after numbers in the pull request.
 9. **Docs.** README against the code, the open-items doc (decisions, leftovers, what shipped), the app's `AGENTS.md` rules, `.env.example` with every variable the code reads.
-10. **Ship.** Read `references/ship.md`. With a yes: commit (urgent fixes first), split into stacked pull requests if the change is over 150 files, push and open them. Merge one at a time, with a merge commit, each only with a yes and after the one before deployed and passed its smoke test.
+10. **Ship only as authorized.** Read `references/ship.md` if publishing is in scope. For branch-only or beta-only work, stop at the authorized branch and report the verified scope, without a PR, merge or deployment. Otherwise, with a yes: commit (urgent fixes first), split into stacked pull requests if the change is over 150 files, push and open them. Merge one at a time, with a merge commit, each only with a yes and after the one before deployed and passed its smoke test.
 11. **Live test** (apps that record from a microphone). After the live part deploys, run the voice test in `references/ship.md` and check the saved result. Tell the student a test record was created.
-12. **Share.** Write what this review taught into the app's `AGENTS.md` and `~/.shipyard/learnings.md`, and tell the student what is left and why.
+12. **Share.** Write durable, non-private lessons into the app's `AGENTS.md` and `~/.shipyard/learnings.md`. If using a ledger, run its claim check for the scope of the final report and hand it off privately with pending checks and superseding decisions. Tell the student what is left and why.
 
 `references/lessons.md` holds the rules every app should follow after a review like this. Use it in steps 3, 5 and 7.
 
@@ -56,5 +57,5 @@ Read `references/workflows.md` before step 3: it says how to run the helper work
 
 - Every confirmed finding is fixed, deferred with a written reason, or waiting for a decision the student was asked about.
 - The fixes were reviewed a second time, and type check, tests and build pass on every pull request.
-- The deployed app passed its smoke test after each merge (and the live test, where it applies).
+- For work authorized to deploy, the deployed app passed its smoke test after each merge (and the live test, where it applies). For branch-only work, say that production was not changed or verified.
 - The student knows what was found, what changed, what is left, and what was not checked.
