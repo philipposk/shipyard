@@ -11,6 +11,8 @@ Four workflow files in `${CLAUDE_PLUGIN_ROOT}/skills/review/workflows/` hold the
 
 Every result also lists what could not be checked: `failedAreas` (a reviewer died: run that area again) and `unverified` (a skeptic died: check those findings yourself). Save every result as a JSON file in a scratch folder outside the repo (`review.json`, `fixes.json`, `diff-review.json`). Later steps read them by path, and a result that only lives in the chat is lost when the chat gets long.
 
+For substantial work also pass the sanitized ledger from `references/continuity.md`: pass its approved artifact path in the handoff, add it to `diff-review.js`'s `context`, and tell each helper which criterion IDs to read and test. Read the current and superseding decisions before fixing, don't invent a pass on another surface, and return a failure receipt or observed evidence for the coordinator to record. Workflows do not establish release permission.
+
 ## Claude Code: the Workflow tool
 
 Start each one with the Workflow tool and the file's absolute path: `Workflow({ scriptPath: "<absolute path of ${CLAUDE_PLUGIN_ROOT}/skills/review/workflows/review.js>", args: { ... } })`. If the path still shows the variable, run `echo "$CLAUDE_PLUGIN_ROOT"` to get it. Starting this skill is the student asking for a multi-agent review, but say how big the run will be before the first one.
