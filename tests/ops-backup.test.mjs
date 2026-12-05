@@ -5,8 +5,13 @@ import { readFile, writeFile, readdir, stat, mkdir, rm } from 'node:fs/promises'
 import path from 'node:path';
 import { tempHome } from './ops-helpers.mjs';
 
-const sandbox = await tempHome();
-process.env.SHIPYARD_HOME = sandbox.home;
+const { dir: runnerRoot, home: fixtureUserHome, cleanup } = await tempHome();
+after(cleanup);
+const fixtureShipyardHome = path.join(fixtureUserHome, '.shipyard');
+// Simulate a runner with a Git marker above the test user's home, even when
+// the developer's real temp directory is outside a checkout.
+await mkdir(path.join(runnerRoot, '.git'));
+process.env.SHIPYARD_HOME = fixtureShipyardHome;
 
 const log = await import('../scripts/lib/log.mjs');
 log.setQuiet(true);
@@ -19,8 +24,6 @@ const B = await import('../scripts/ops/backup-core.mjs');
 const { latestBackup, backupStamp } = await import('../scripts/ops/common.mjs');
 const { withDiskFacts, describeOps } = await import('../scripts/settings-page.mjs');
 
-after(() => sandbox.cleanup());
-
 const TOKEN = `sbp_${'a1b2c3d4e5'.repeat(4)}`;
 const REF = 'abcdefghijklmnopqrst';
 const posix = process.platform !== 'win32';
@@ -28,7 +31,7 @@ const posix = process.platform !== 'win32';
 let n = 0;
 async function makeApp({ modules = [], ref = REF, isolation } = {}) {
   const slug = `bk-app-${++n}`;
-  const parent = path.join(sandbox.dir, `app${n}`);
+  const parent = path.join(fixtureUserHome, `app${n}`);
   await scaffold({ slug, name: 'Backup App', description: 'x', parent });
   const dir = path.join(parent, slug);
   await updateAppConfig(dir, { ...(ref ? { supabaseRef: ref } : {}), modules });
@@ -63,7 +66,12 @@ function fakeDb(tables, { pkOf = {}, failOn, migrations = ['0001_profiles.sql', 
   return { api, queries };
 }
 const rowsOf = (count, extra = {}) => Array.from({ length: count }, (_, i) => ({ id: `id-${i}`, title: `Row ${i}`, ...extra }));
-const exportIt = (app, db, opts = {}, deps = {}) => B.exportBackup({ appDir: app.dir, ...opts }, { api: db.api, getSecret: async () => TOKEN, homeDir: sandbox.home, ...deps });
+// Both paths belong to this fixture: homeDir stores Shipyard data; userHome is
+// the OS home where the backup guard stops its walk. Never depend on the host's
+// real home or on whether someone put their temp directory in a Git checkout.
+const exportIt = (app, db, opts = {}, deps = {}) => B.exportBackup({ appDir: app.dir, ...opts }, {
+  api: db.api, getSecret: async () => TOKEN, homeDir: fixtureShipyardHome, userHome: fixtureUserHome, ...deps,
+});
 const readJson = async (folder, file) => JSON.parse(await readFile(path.join(folder, file), 'utf8'));
 
 test('exports every table on the privacy list, plus profiles: files, manifest, row counts', async () => {
@@ -174,7 +182,7 @@ test('a refused token stops at once (no retry) and leaves no half-finished backu
     failOn: (query) => (query.includes('json_agg') ? new ApiError(401, 'Supabase did not accept your access token.') : null),
   });
   await assert.rejects(exportIt(app, db), /did not accept your access token/);
-  const left = await readdir(path.join(sandbox.home, 'backups', app.slug)).catch(() => []);
+  const left = await readdir(path.join(fixtureShipyardHome, 'backups', app.slug)).catch(() => []);
   assert.deepEqual(left, []);
 });
 
@@ -184,14 +192,14 @@ test('files are private: the folder is owner-only (700) and every file is 600', 
   const mode = async (p) => (await stat(p)).mode & 0o777;
   assert.equal(await mode(r.folder), 0o700);
   assert.equal(await mode(path.dirname(r.folder)), 0o700);
-  assert.equal(await mode(path.join(sandbox.home, 'backups')), 0o700);
+  assert.equal(await mode(path.join(fixtureShipyardHome, 'backups')), 0o700);
   for (const f of await readdir(r.folder)) assert.equal(await mode(path.join(r.folder, f)), 0o600, f);
 });
 
 test('the backup lives under ~/.shipyard/backups/<app>/<time>, never inside the app', async () => {
   const app = await makeApp();
   const r = await exportIt(app, fakeDb({ profiles: rowsOf(1), items: rowsOf(1) }));
-  assert.ok(r.folder.startsWith(path.join(sandbox.home, 'backups', app.slug) + path.sep));
+  assert.ok(r.folder.startsWith(path.join(fixtureShipyardHome, 'backups', app.slug) + path.sep));
   assert.match(path.basename(r.folder), /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$/);
   assert.ok(path.relative(app.dir, r.folder).startsWith('..'));
   const appFiles = (await readdir(app.dir, { recursive: true })).filter((f) => f.endsWith('manifest.json') || /backups?/.test(f));
@@ -202,7 +210,7 @@ test('refuses a folder inside the app or inside a git repository', async () => {
   const app = await makeApp();
   const db = fakeDb({ profiles: rowsOf(1), items: rowsOf(1) });
   await assert.rejects(exportIt(app, db, {}, { homeDir: path.join(app.dir, '.shipyard-home') }), /inside your app/);
-  const repo = path.join(sandbox.dir, 'some-repo');
+  const repo = path.join(fixtureUserHome, 'some-repo');
   await mkdir(path.join(repo, '.git'), { recursive: true });
   await assert.rejects(exportIt(app, db, {}, { homeDir: path.join(repo, 'home') }), /inside a git repository/);
   assert.equal(db.queries.length, 0, 'nothing was read from the database');
@@ -212,7 +220,7 @@ test('refuses a folder inside the app or inside a git repository', async () => {
 test('a git repository at the home folder is fine only when it ignores the backup folder', async () => {
   const app = await makeApp();
   const db = fakeDb({ profiles: rowsOf(1), items: rowsOf(1) });
-  const userHome = path.join(sandbox.dir, 'dotfiles-home');
+  const userHome = path.join(fixtureUserHome, 'dotfiles-home');
   const homeDir = path.join(userHome, '.shipyard');
   await mkdir(path.join(userHome, '.git'), { recursive: true });
   const asked = [];
@@ -237,12 +245,33 @@ test('a git repository at the home folder is fine only when it ignores the backu
   await assert.rejects(exportIt(app, db, {}, { homeDir, userHome, run: async () => ({ code: 128, stdout: '', stderr: 'fatal' }) }), /git repository/);
 });
 
-test('with the real git program: refused until ~/.gitignore lists the folder, then it works', async () => {
+test('a checkout with a real .git file below the user home refuses a backup before any database read or file write', async (t) => {
   const { run } = await import('../scripts/lib/run.mjs');
-  if ((await run('git', ['--version'])).code !== 0) return;
+  const version = await run('git', ['--version']);
+  if (version.code === 127) return t.skip('Git is not installed');
+  assert.equal(version.code, 0, version.stderr);
+  const worktree = path.join(fixtureUserHome, 'separate-git-checkout');
+  const gitDir = path.join(fixtureUserHome, 'separate-git-metadata');
+  const init = await run('git', ['init', '-q', '--separate-git-dir', gitDir, worktree]);
+  assert.equal(init.code, 0, init.stderr);
+  assert.ok((await stat(path.join(worktree, '.git'))).isFile());
+  const homeDir = path.join(worktree, '.shipyard');
   const app = await makeApp();
   const db = fakeDb({ profiles: rowsOf(1), items: rowsOf(1) });
-  const userHome = path.join(sandbox.dir, 'real-git-home');
+  await assert.rejects(exportIt(app, db, {}, { homeDir }), (err) =>
+    err.name === 'ProvisionError' && err.message.includes(`inside a git repository (${worktree})`));
+  assert.equal(db.queries.length, 0);
+  await assert.rejects(stat(homeDir), { code: 'ENOENT' });
+});
+
+test('with the real git program: refused until ~/.gitignore lists the folder, then it works', async (t) => {
+  const { run } = await import('../scripts/lib/run.mjs');
+  const version = await run('git', ['--version']);
+  if (version.code === 127) return t.skip('Git is not installed');
+  assert.equal(version.code, 0, version.stderr);
+  const app = await makeApp();
+  const db = fakeDb({ profiles: rowsOf(1), items: rowsOf(1) });
+  const userHome = path.join(fixtureUserHome, 'real-git-home');
   await mkdir(userHome, { recursive: true });
   assert.equal((await run('git', ['init', '-q', userHome])).code, 0);
   const homeDir = path.join(userHome, '.shipyard');
@@ -269,7 +298,7 @@ test('no Supabase project yet, or no access token: plain messages, nothing writt
   await assert.rejects(exportIt(noRef, fakeDb({})), /no Supabase project yet/);
   const app = await makeApp();
   await assert.rejects(
-    B.exportBackup({ appDir: app.dir }, { api: fakeDb({}).api, getSecret: async () => { throw new MissingSecretError('SUPABASE_ACCESS_TOKEN', 'supabase'); }, homeDir: sandbox.home }),
+    exportIt(app, fakeDb({}), {}, { getSecret: async () => { throw new MissingSecretError('SUPABASE_ACCESS_TOKEN', 'supabase'); } }),
     /SUPABASE_ACCESS_TOKEN is missing/,
   );
 });
@@ -307,9 +336,9 @@ test('the last backup time reaches the app record, the profile and the settings 
   assert.equal((await readAppConfig(app.dir)).ops.backupAt, r.backupAt);
   const entry = (await loadProfile()).apps.find((a) => a.slug === app.slug);
   assert.equal(entry.ops.backupAt, r.backupAt);
-  const last = await latestBackup(sandbox.home, app.slug);
+  const last = await latestBackup(fixtureShipyardHome, app.slug);
   assert.equal(last.name, path.basename(r.folder));
-  const facts = await withDiskFacts({ slug: app.slug, dir: app.dir }, { homeDir: sandbox.home });
+  const facts = await withDiskFacts({ slug: app.slug, dir: app.dir }, { homeDir: fixtureShipyardHome });
   assert.match(facts.ops.backupAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/);
   assert.match(describeOps(facts), /Last backup/);
 });
@@ -337,7 +366,7 @@ test('nothing to back up yet is a plain message', async () => {
 });
 
 test('cleanup of the temp folders', async () => {
-  await rm(path.join(sandbox.dir, 'some-repo'), { recursive: true, force: true });
+  await rm(path.join(fixtureUserHome, 'some-repo'), { recursive: true, force: true });
 });
 
 test('the restore steps say Claude does not open the files, and the sign-in list wording matches what is saved', () => {
@@ -376,7 +405,7 @@ test('shared project: the backup reads the app\'s own schema and never the publi
       throw new Error(`unexpected SQL: ${query}`);
     },
   };
-  const r = await B.exportBackup({ appDir: app.dir, includeAuth: true }, { api, getSecret: async () => TOKEN, homeDir: sandbox.home });
+  const r = await exportIt(app, { api }, { includeAuth: true });
   assert.equal(r.ok, true);
   assert.deepEqual(r.tables.map((t) => [t.name, t.rows]).sort(), [['auth_users', 2], ['items', 3], ['profiles', 2]]);
   assert.deepEqual(await readJson(r.folder, 'profiles.json'), rowsOf(2));
@@ -394,8 +423,8 @@ test('shared project: a schema name that is missing or not valid stops the backu
   await updateAppConfig(app.dir, { shared: true });
   const queries = [];
   const api = { runSql: async (a, r, q) => { queries.push(q); return []; } };
-  await assert.rejects(() => B.exportBackup({ appDir: app.dir }, { api, getSecret: async () => TOKEN, homeDir: sandbox.home }), /schema name is not recorded/);
+  await assert.rejects(() => exportIt(app, { api }), /schema name is not recorded/);
   await updateAppConfig(app.dir, { schema: 'public' });
-  await assert.rejects(() => B.exportBackup({ appDir: app.dir }, { api, getSecret: async () => TOKEN, homeDir: sandbox.home }), { name: 'ProvisionError' });
+  await assert.rejects(() => exportIt(app, { api }), { name: 'ProvisionError' });
   assert.deepEqual(queries, []);
 });
