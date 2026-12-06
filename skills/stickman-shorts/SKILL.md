@@ -21,7 +21,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, bef
 - No brand logos or copyrighted characters. CC0 models only, recorded in `assets/README.md`.
 - Cheapest option that is still top quality. Paid voice (ElevenLabs) is worth it: robotic voices were the first complaint. Everything else in the pipeline is free.
 - Outside tools: read `references/video-tools.md` before installing anything. Install one only for a named gap in this episode, never the whole list "just in case".
-- Keep going: when one episode is handed over and nothing waits on the owner, start the next.
+- One episode per run. Start the next one only when the owner asked for several episodes or for episodes back to back (a standing ask in `docs/LEARNINGS.md` counts); otherwise stop after the hand-over.
 
 ## Steps
 
