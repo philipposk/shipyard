@@ -70,7 +70,7 @@ It finds Codex and Cursor (or use `--agent codex`, `--agent cursor` or `--agent 
 |---|---|---|---|---|
 | setup | `/shipyard:setup` | `$shipyard-setup` (or the `/skills` list) | `/shipyard-setup` | "Shipyard setup" |
 | settings page | `/shipyard:setup settings` | `$shipyard-setup settings` | `/shipyard-setup settings` | "Shipyard settings" |
-| new-app, design, look-packs, theme-picker, launch, video, ops, review, ux-redesign, new-skill, email, apis, ai-visibility, idea, quick-sketch | `/shipyard:<name>` | `$shipyard-<name>` | `/shipyard-<name>` | "Shipyard <name>" |
+| new-app, design, look-packs, theme-picker, launch, video, ops, review, ux-redesign, new-skill, email, apis, ai-visibility, idea, quick-sketch, stickman-shorts | `/shipyard:<name>` | `$shipyard-<name>` | `/shipyard-<name>` | "Shipyard <name>" |
 
 **The guard check.** Once per session, before anything touches keys, the agent runs a short check (`guard-check.mjs`) that proves the key guard is on: a test file with no key in it must be blocked, and the block message carries a code the script checks. If it says OFF, do the trust step (Codex) or reload the window (Cursor), then run `node "$HOME/.local/share/shipyard/scripts/install-agents.mjs" --check` in a terminal.
 
@@ -144,6 +144,7 @@ Free Supabase allows 2 active projects and pauses a project after a week of no u
 - A settings page: `/shipyard:setup settings`.
 - `idea`: had a thought about the plugin while building an app? `/shipyard:idea <your idea>` files it as a GitHub issue on this repository, labelled `idea`, with the name of the Shipyard app it came from and a sentence on what you were doing. It takes a few seconds and opens no pull request, so you stay on your work. See [Ideas for Shipyard](#ideas-for-shipyard).
 - `quick-sketch`: when there are two or more ways something could look or work, Claude draws a cheap SVG sketch of each, side by side with one recommended, so you pick by looking. Small changes (ticking a box, a new background colour) become a short looping GIF. Run `/shipyard:quick-sketch` or say "sketch the options".
+- `stickman-shorts`: make a fact-checked 60 to 90 second vertical 3D stickman short about a real case, in two languages: research, script, ElevenLabs voices with word timings, code-built scenes, sound, captions and render, inside your own shorts pipeline repo. It also says which outside video tools (Whisper, three.js skills, Motion Skills and others) are worth installing for a given episode, one at a time. Run `/shipyard:stickman-shorts`.
 
 Optional extras for design (not installed for you): the free `frontend-design` plugin, and Impeccable for a polish pass on one page.
 
