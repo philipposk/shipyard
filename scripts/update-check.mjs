@@ -3,10 +3,13 @@
 // and, if that is newer than this copy, prints one line saying how to update.
 // It never blocks a session: offline, slow, rate-limited or broken all mean "say nothing", fast.
 // Turn it off with SHIPYARD_NO_UPDATE_CHECK=1.
+// It also carries the insights nudge (lib/insights-store.mjs): for someone who has used the insights skill,
+// one line every week or so once their last look at the chats is two weeks old. Local files only, no network.
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { insightsNudge } from './lib/insights-store.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 1500;
@@ -80,7 +83,7 @@ export async function checkForUpdate({ env = process.env, now = Date.now(), root
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const line = await checkForUpdate();
+  const line = [await checkForUpdate(), insightsNudge()].filter(Boolean).join(' ');
   // systemMessage is shown to the person; Claude Code ignores unknown or empty output.
   if (line) process.stdout.write(JSON.stringify({ systemMessage: line }) + '\n');
   process.exit(0);

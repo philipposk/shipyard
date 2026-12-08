@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, copyFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { evaluate, REASON, splitCommand, isSensitiveName, mentionsSecretFile } from '../scripts/guard-secrets.mjs';
+import { evaluate, REASON, splitCommand, isSensitiveName, isKeysFileName, mentionsSecretFile } from '../scripts/guard-secrets.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(here, '..', 'scripts', 'guard-secrets.mjs');
@@ -32,6 +32,13 @@ const FILE_DENY = [
   ['MultiEdit', { file_path: '/work/app/.env', edits: [] }],
   ['NotebookEdit', { notebook_path: '/work/.env', new_source: '' }],
   ['Read', { file_path: '/Users/me/.shipyard/secrets.env.bak' }],
+  // direnv's file holds keys as often as .env does, and so do the copies editors leave behind.
+  ['Read', { file_path: '/work/app/.envrc' }],
+  ['Edit', { file_path: '/work/app/.envrc.local', old_string: 'a', new_string: 'b' }],
+  ['Read', { file_path: '/work/app/.env~' }],
+  ['Read', { file_path: '/work/app/.env copy' }],
+  ['Read', { file_path: '/work/app/#.env#' }],
+  ['Grep', { pattern: 'KEY', path: '/work/app/.env.orig' }],
   ['Grep', { pattern: 'KEY', path: '/work/app/.env.local' }],
   ['Grep', { pattern: 'KEY', path: '/work/app', glob: '.env*' }],
   ['Grep', { pattern: 'KEY', path: HOME_DIR }],
@@ -41,6 +48,14 @@ const FILE_DENY = [
   ['Glob', { pattern: '**/secrets.env' }],
   ['Glob', { pattern: 'secrets.*', path: '/Users/me/.shipyard' }],
   ['Glob', { pattern: '*', path: '/work/app/.env.local' }],
+  // Copies kept as .env-backup, .env_old, .env-prod, and capitals.
+  ['Read', { file_path: '/work/app/.env-backup' }],
+  ['Read', { file_path: '/work/app/.env_old' }],
+  ['Edit', { file_path: '/work/app/.env-prod', old_string: 'a', new_string: 'b' }],
+  ['Read', { file_path: '/work/app/.ENV~' }],
+  ['Grep', { pattern: 'KEY', path: '/work/app/.env-prod' }],
+  ['Glob', { pattern: '**/.env-*' }],
+  ['Glob', { pattern: '**/.ENV*' }],
 ];
 
 for (const [name, input] of FILE_DENY) {
@@ -56,7 +71,7 @@ const FILE_ALLOW = [
   ['Read', { file_path: '/work/app/.env.sample' }],
   ['Read', { file_path: '/work/app/src/app/page.tsx' }],
   ['Read', { file_path: '/Users/me/.shipyard/profile.json' }],
-  ['Read', { file_path: '/work/app/.envrc.md' }],
+  ['Read', { file_path: '/work/app/.environment.md' }],
   ['Edit', { file_path: '/work/app/.gitignore', old_string: 'a', new_string: 'b' }],
   ['Write', { file_path: '/work/app/environment.md', content: 'x' }],
   ['Write', { file_path: '/work/app/.env.example', content: 'KEY=' }],
@@ -66,6 +81,9 @@ const FILE_ALLOW = [
   ['Glob', { pattern: '**/*.tsx' }],
   ['Glob', { pattern: '**/.env.example' }],
   ['Glob', { pattern: 'src/**/*.ts', path: '/work/app' }],
+  ['Read', { file_path: '/work/app/.env-example' }],
+  ['Read', { file_path: '/work/app/.ENV.EXAMPLE' }],
+  ['Write', { file_path: '/work/app/.env-prod', content: 'KEY=1' }],
 ];
 
 for (const [name, input] of FILE_ALLOW) {
@@ -131,6 +149,38 @@ const BASH_DENY = [
   'git add .env.local',
   'git diff .env.local',
   'ls $(cat .env.local)',
+  // direnv's file, and copies of a keys file, by name or by a wildcard.
+  'cat .envrc',
+  'cat .envrc.local',
+  'source .envrc',
+  'cat .envr?',
+  'cat .env~',
+  'cat ".env copy"',
+  // Perl that prints the environment's values.
+  "perl -e 'print %ENV'",
+  "perl -MData::Dumper -e 'print Dumper(\\%ENV)'",
+  'perl -e \'print map {"$_=$ENV{$_}\\n"} keys %ENV\'',
+  'perl -e \'while (my ($k, $v) = each %ENV) { print "$k=$v\\n" }\'',
+  "perl -E 'say for values %ENV'",
+  "perl -le 'print %ENV'",
+  "perl -lne 'print $ENV{$_} for keys %ENV' x.txt",
+  'perl -e \'print "@ENV{keys %ENV}"\'',
+  'perl -e \'print $ENV{"$_"} for keys %ENV\'',
+  'perl -e \'print "$_=$ENV{lc $_}\\n" for keys %ENV\'',
+  "perl -e 'print %::ENV'",
+  'perl -e \'print "$_=$main::ENV{$_}\\n" for keys %ENV\'',
+  // Perl prints $_ after each line with -p, without a print word.
+  "perl -pe '$_ = join \",\", %ENV' x.txt",
+  // Copies kept as .env-backup, .env_old or .env-prod, and capitals (.ENV is .env on macOS and Windows).
+  'cat .env-backup',
+  'cat .env_old',
+  'head -5 .env-prod',
+  'cp .env-prod /tmp/x',
+  'cat .env-*',
+  'cat .ENV',
+  'cat .ENV~',
+  'cat .Env.Local',
+  'source .ENV',
 ];
 
 for (const cmd of BASH_DENY) {
@@ -192,6 +242,19 @@ const BASH_ALLOW = [
   'git push origin feature/env-docs',
   'gh pr create --title "Document .env.example"',
   'curl -s https://example.com/api/environment',
+  'cat .envrc.example',
+  "echo 'export X=1' >> .envrc",
+  // Perl that prints only the names, or one value.
+  "perl -e 'print join \",\", keys %ENV'",
+  "perl -le 'print for sort keys %ENV'",
+  'perl -e \'print "$ENV{HOME}\\n"\'',
+  "perl -e 'print $ENV{\"HOME\"}, scalar(keys %ENV)'",
+  // Example files in every spelling, and a key written into an app's .env-prod (as into .env.local).
+  'cat .env-example',
+  'cat .env.template',
+  'cat .ENV.EXAMPLE',
+  'cp .env.example .env_sample',
+  "echo 'X=1' >> .env-prod",
   '',
 ];
 
@@ -327,8 +390,23 @@ test('hook process: an MCP tool reading README.md prints nothing', () => {
 // ---------- helpers ----------
 
 test('isSensitiveName', () => {
-  for (const n of ['.env', '.env.local', '.env.production', '.env.test.local', 'secrets.env', 'SECRETS.ENV']) assert.equal(isSensitiveName(n), true, n);
-  for (const n of ['.env.example', '.env.sample', '.env.template', '.envrc', 'env.ts', 'page.tsx', 'secrets.md']) assert.equal(isSensitiveName(n), false, n);
+  for (const n of ['.env', '.env.local', '.env.production', '.env.test.local', 'secrets.env', 'SECRETS.ENV', '.envrc', '.envrc.local']) assert.equal(isSensitiveName(n), true, n);
+  for (const n of ['.env.example', '.env.sample', '.env.template', '.envrc.example', '.environment', 'env.ts', 'page.tsx', 'secrets.md']) assert.equal(isSensitiveName(n), false, n);
+});
+
+test('isSensitiveName: copies kept as .env-x or .env_x, and any case, are keys files; examples are not', () => {
+  for (const n of ['.env-backup', '.env_old', '.env-prod', '.env-', '.envrc-old', '.ENV', '.ENV.LOCAL', '.Env.Local', '.ENV-PROD']) assert.equal(isSensitiveName(n), true, n);
+  for (const n of ['.env-example', '.env_sample', '.env-template', '.ENV.EXAMPLE', '.Env.Sample', '.envfile', '.envy']) assert.equal(isSensitiveName(n), false, n);
+});
+
+test('isKeysFileName: every name a command may not read, copies included', () => {
+  for (const n of ['.env', '.env.local', '.envrc', '.env~', '.env copy', '.env.bak', '.env.orig', '#.env#', 'old secrets.env', '/work/app/.env~']) assert.equal(isKeysFileName(n), true, n);
+  for (const n of ['.env.example', '.env.example~', '.envrc.example', '.environment', 'env.ts', 'foo.env', 'my-.env', 'page.tsx']) assert.equal(isKeysFileName(n), false, n);
+});
+
+test('isKeysFileName: .env-backup, .env_old, .env-prod and capitals (.ENV, .ENV~) count; examples do not', () => {
+  for (const n of ['.env-backup', '.env_old', '.env-prod', '/work/app/.env-prod', '.env-backup~', '.ENV', '.ENV~', '#.ENV#', '.Env.Local', 'old .ENV']) assert.equal(isKeysFileName(n), true, n);
+  for (const n of ['.env.example', '.env.sample', '.env.template', '.env-example', '.env_sample', '.ENV.EXAMPLE', '.ENV.EXAMPLE~', 'my-.ENV', 'FOO.ENV', '.ENVIRONMENT']) assert.equal(isKeysFileName(n), false, n);
 });
 
 test('mentionsSecretFile ignores look-alikes', () => {
@@ -337,6 +415,11 @@ test('mentionsSecretFile ignores look-alikes', () => {
   assert.equal(mentionsSecretFile('.environment'), false);
   assert.equal(mentionsSecretFile('x .env.local y'), true);
   assert.equal(mentionsSecretFile('"./.env"'), true);
+});
+
+test('mentionsSecretFile: .env-x, .env_x and any case are named; look-alikes and examples are not', () => {
+  for (const t of ['cat .env-prod', 'cp .env_old /tmp/x', 'ls .env-*', 'cat .ENV', 'cat .ENV~', 'head ./.Env.Local', 'cat "apps/web/.env-backup"']) assert.equal(mentionsSecretFile(t), true, t);
+  for (const t of ['process.env_x', 'self.env_name', 'process.ENV', '--env-file x', 'jq .environment a.json', 'cat .env-example', 'cat .ENV.EXAMPLE', 'feature/env-docs']) assert.equal(mentionsSecretFile(t), false, t);
 });
 
 test('splitCommand splits chains, pipes and substitutions', () => {

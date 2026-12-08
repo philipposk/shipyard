@@ -55,7 +55,7 @@ Ask: no domain for now (apps get a free `name.vercel.app` address), or buy one l
 Ask one at a time and save with `profile.mjs set`: name and contact email (`owner.name`, `owner.email`), country (`owner.country`), languages (`owner.languages`), default layout (`defaults.layout`: `bottom-nav` for phone-first apps, `sidebar` for tools, `top-nav` for site-like apps), whether apps should be installable on phones (`defaults.pwa`), and budget mode (`defaults.budgetMode`, recommended `true`).
 
 **10. `habits`** Why: a few working habits make Claude Code cheaper and safer.
-Show them the content of `${CLAUDE_PLUGIN_ROOT}/starter/CLAUDE.md`. Ask: "Add this to your global Claude settings file?" Only if they say yes, append it to `~/.claude/CLAUDE.md` (create the file if missing; never overwrite existing content).
+Show them the content of `${CLAUDE_PLUGIN_ROOT}/starter/CLAUDE.md`. Ask: "Add this to your global Claude settings file?" Only if they say yes, write it into `~/.claude/CLAUDE.md` (create the file if missing). The text starts with the line `<!-- shipyard habits start -->` and ends with `<!-- shipyard habits end -->`. If the file already has those two lines, replace them and everything between them with the new text. If it has an older copy without them (it starts with `# Working habits (added by Shipyard)`), replace that heading and its list with the new text. Otherwise add it at the end. Never change anything else in the file. Run this step again, even when it is marked done, whenever the student asks to update their habits.
 
 ## Finish
 

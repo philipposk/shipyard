@@ -291,13 +291,16 @@ test('extra roots: at most 8, and a broken record is ignored', () => {
 
 // ---------- 11. messages ----------
 
-test('agentReason drops the Grep tool tip outside Claude Code', () => {
+test('the search tip names no tool that may be missing, for every agent', () => {
+  const missingTool = ['Grep', 'tool'].join(' ');
   const r = evaluate({ tool_name: 'Bash', tool_input: { command: 'grep -rn KEY .' }, cwd: '/w' }).reason;
-  assert.equal(agentReason(r, 'claude-hook'), r);
-  for (const entry of ['codex', 'cursor']) {
+  for (const entry of ['claude-hook', 'codex', 'cursor']) {
     const a = agentReason(r, entry);
-    assert.ok(!a.includes('Grep tool'), a);
-    assert.ok(a.includes(" For a recursive search add --exclude='.env*'"), a);
+    assert.equal(a, r);
+    assert.ok(!a.includes(missingTool), a);
+    assert.ok(a.includes("--exclude='.env*'"), a);
+    const d = decide(codexBash('grep -rn KEY .'), ENV, entry).reason;
+    assert.ok(!d.includes(missingTool), d);
   }
   assert.equal(decide(codexBash('grep -rn KEY .'), ENV, 'codex').reason, agentReason(r, 'codex'));
 });

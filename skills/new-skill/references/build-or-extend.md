@@ -11,5 +11,6 @@ Look before you recommend (with a yes): the repo's file list and README, its ins
 Signals from their code and chats:
 - They repeat the same instructions in many chats: a skill.
 - The same mistake keeps coming back: a rule plus a test, maybe a hook.
+- The insights miner (`insights-mine.mjs`) shows a signal high or rising: follow the fix ladder in `${CLAUDE_PLUGIN_ROOT}/skills/insights/references/fixes.md`. A skill is right when the pattern is a job with steps; a setting or a rule is right when it is one habit.
 - They work in one app only: put it in that app's `AGENTS.md` or `.agents/skills/`, not a public plugin.
 - They use several agents: keep the skill to `name` and `description` front matter and plain Markdown so every agent reads it.
