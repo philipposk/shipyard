@@ -4,6 +4,14 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+## What changed in 0.12.0
+
+- Key guard: a recursive search (`grep -r`, `rg`, `ag` and similar) is now judged by what it can actually reach. It is allowed when it excludes keys files or the folders it walks contain none, and refused when it could read one (including through links or an unknown start folder). The tip no longer names a tool that may not be installed. When the folder is too big to check quickly, or the start folder cannot be worked out, the search is refused as before; adding an exclude for keys files (editor backups like `.env~` count as keys files) lets it pass. The hook file itself is unchanged.
+- New `insights` skill with a zero-dependency Node script: it counts what keeps going wrong in your agent chats (counting only, no AI model, nothing leaves your computer), proposes at most 3 fixes, records each applied fix with a baseline, and on the next run says whether each fix helped.
+- The `ops` skill gains a release loop that works on any app with a GitHub repo. A new `scripts/live-check.mjs` checks that the live address really serves the expected text, pages, signed-out API responses and commit, optionally waiting for a deploy, so "it is live" is confirmed by a script instead of prose.
+- The general rules now live where every session reads them: the starter habits (installed into your own instruction file by setup) and `working-rules.md`, written in generic, agent-neutral wording. Skills do not fire in every session, so rules that only lived in skills were often missed. The habits block now has start and end marker lines, and the setup habits step replaces an existing Shipyard block in place (marked, or an older one without markers) instead of adding a second copy. Habits you added before this change do not update by themselves: run `/shipyard:setup`, ask it to update your habits, and say yes.
+- New `scripts/key-push.mjs`: one stable command that sends a named key to Vercel, GitHub or both, and shows where a key lives by name only. It replaces ad hoc pipes and `.env` probing, works for apps Shipyard did not make, and never shows a value.
+
 ## What changed in 0.11.0
 
 - New `stickman-shorts` skill: one fact-checked vertical 3D stickman short per run, in English and a second language, from topic to MP4 (research, fact-check before any voice cost, ElevenLabs or free Kokoro voices with word timings, timeline-driven Remotion and three.js scenes, sound mix at -14 LUFS, stills and contact sheet checks, render). `references/video-tools.md` covers ten outside video tools and skills: when each one earns its place and how to install only the one you need, pinned and recorded, instead of the whole list.

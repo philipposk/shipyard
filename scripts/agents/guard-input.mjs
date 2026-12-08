@@ -24,7 +24,6 @@ const ONE_SHOT_FLAGS = new Set(['--version', '-v', '-V', '-version', '-Version',
 const PROGRAM_PREFIXES = new Set(['sudo', 'command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'env', '!']);
 const PATH_KEY = /^(path|paths|file|files|file_?path|file_?paths|filepath|filepaths|target_?file|target_?directory|directory|dir|dir_?path|absolute_?path)$/i;
 const CANARY = /\.env\.shipyard-guard-check-([0-9a-f]{16})(?![0-9a-f])/;
-const GREP_TIP = ' For a recursive search use the Grep tool, or add ';
 
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const nonEmpty = (x) => typeof x === 'string' && x !== '';
@@ -343,10 +342,12 @@ export function extraRoots(env = process.env) {
 
 // ---------- messages ----------
 
-/** The deny reason, worded for the agent that will show it. */
+/**
+ * The deny reason, worded for the agent that will show it. Every reason now reads the same for
+ * every agent (the search tip names only flags of the command itself), so `entry` changes nothing.
+ */
 export function agentReason(reason, entry) {
-  const r = String(reason ?? REASON);
-  return entry === 'claude-hook' ? r : r.replace(GREP_TIP, ' For a recursive search add ');
+  return String(reason ?? REASON);
 }
 
 /** The code a guard-check deny carries: proof that this hook, not the agent, refused the canary file. */
@@ -383,11 +384,13 @@ export function decide(input, env = process.env, entry = 'claude-hook') {
   try {
     const { calls, deny } = normalizeInput(input, env);
     if (deny) return { deny: true, reason: agentReason(deny, entry) };
+    // One time limit for looking through folders, shared by every check of this payload (the hook has 10 s).
+    const until = Date.now() + 1_000;
     for (const c of calls) {
-      let r = evaluate(c, env);
+      let r = evaluate(c, env, { until });
       if (r.deny && c.tool_name === 'Bash') {
         for (const root of extraRoots(env)) {
-          if (!evaluate(c, { ...env, CLAUDE_PLUGIN_ROOT: root }).deny) {
+          if (!evaluate(c, { ...env, CLAUDE_PLUGIN_ROOT: root }, { until }).deny) {
             r = { deny: false };
             break;
           }

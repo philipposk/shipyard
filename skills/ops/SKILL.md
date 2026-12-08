@@ -1,6 +1,6 @@
 ---
 name: ops
-description: "Keep a live app healthy: error alerts and a logs page, scheduled health checks, code review on every pull request, auto-merge for small safe changes, backups, and how problems get fixed. Use for \"errors\", \"logs\", \"monitoring\", \"health check\", \"alerts\", \"code review\", \"auto-merge\", \"backup\", \"self-healing\", or \"/shipyard:ops\". No .shipyard-app.json: do the asked monitoring task with the app's own tools, and offer the full upgrade separately."
+description: "Keep a live app healthy: error alerts and a logs page, scheduled health checks, code review on every pull request, auto-merge for small safe changes, backups, and how problems get fixed. Use for \"errors\", \"logs\", \"monitoring\", \"health check\", \"alerts\", \"code review\", \"auto-merge\", \"backup\", \"self-healing\", \"release this change\", \"merge when green\", \"is it live\", \"check it's live\", \"did it deploy\", \"verify the deploy\", \"smoke test\", or \"/shipyard:ops\". Not for a full code review before shipping (use review) or a first public launch (use launch). No .shipyard-app.json: do the asked monitoring task with the app's own tools, and offer the full upgrade separately."
 ---
 
 # Shipyard ops
@@ -11,7 +11,7 @@ You help the student keep a live app healthy without watching it all day. Set th
 
 ## First: which app is this?
 
-Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/which-app.mjs" <app folder>` on the current folder when that folder is the app.
+Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/which-app.mjs" <app folder>` on the current folder when that folder is the app. Releasing a change and checking it is live (option 8) works for any app with a GitHub repo, whatever this says: go straight to `references/release.md`.
 
 - The output says `shipyard`: this folder was made by Shipyard. Continue with the steps below.
 - The output says `general`: an existing app Shipyard did not make. Do not stop. Do the asked monitoring task with the app's own tools: an outside uptime check on its health address works for any app that has one (if it has none, the upgrade adds `/api/health`). The ops scripts need a Shipyard app and will refuse; that refusal is expected. The full upgrade lives in new-app's `references/upgrade.md`; offer it separately and start it only on a yes. Shared preflight: new-app's `references/which-app.md`.
@@ -22,7 +22,7 @@ Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/which-app.mjs" <app folder>` on the cur
 Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, before any other step, and follow it. The rules below only add to it.
 
 - Scripts handle `CRON_SECRET` and tokens; they never print them. Never put a secret in a command line or a file in the repo.
-- Changing repo settings, adding workflows, merging, and anything that costs money: ask first, wait for a clear yes, once per action.
+- Changing repo settings, adding workflows, merging, database changes, redeploys, and anything that costs money: ask first and wait for a clear yes. Name every action in that one ask; the yes covers exactly that list (a release lists its merge, database changes and redeploy together, see `references/release.md` step 1). Do not ask again for a listed action. Anything not on the list needs its own yes.
 - Never push straight to `main` once the app is live. Do not invent a workaround that touches keys.
 
 ## 0. Find the app and check it is live
@@ -44,6 +44,7 @@ It lists what is on (error log, health workflow and its last run, review config,
 5. **A regular project review** -> `references/project-review.md`
 6. **Backups of my users' data** -> `references/backups.md`
 7. **How self-healing works here** -> `references/self-healing.md`
+8. **Release a change and check it is really live** -> `references/release.md`
 
 Good order for most people: 1, 2, 3, then 4. Option 1 is the base: the others read from it.
 
@@ -57,10 +58,11 @@ All are in `${CLAUDE_PLUGIN_ROOT}/scripts/`, run with `node`:
 - `ops-status.mjs <appDir> [--json]` shows what is set up and what the last health run said.
 - `backup-export.mjs <appDir> [--json]` saves every table to a private folder on the student's computer.
 - `add-module.mjs <appDir> errors` adds only the error log (use `--dry-run` first if unsure).
+- `live-check.mjs <address> [--expect "<text>"] [--path <p>] [--signed-out-api <p>] [--commit <sha> --repo <owner/name>] [--wait <seconds>]` checks a change is really live: the address answers 200 and is not a login wall, the new text is there, and GitHub says the commit's production deploy succeeded. Works on any app.
 
 ## After any change to the app
 
-New workflow files and the error module are code changes: branch, small commit with the student's OK, pull request, green checks, merge, redeploy with `deploy.mjs`. `CRON_SECRET` only takes effect after a redeploy. Update the profile through the scripts, not by hand.
+New workflow files and the error module are code changes: branch, small commit with the student's OK, pull request, green checks, merge, redeploy with `deploy.mjs`. Follow `references/release.md` for the merge and the live check. `CRON_SECRET` only takes effect after a redeploy. Update the profile through the scripts, not by hand.
 
 ## Honest limits (say them when relevant)
 

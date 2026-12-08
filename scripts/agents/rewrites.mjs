@@ -10,7 +10,7 @@
 
 const SEE = ' (open the image files; if you cannot see images, ask the student to open them and say what they see)';
 const HABITS_WHERE =
-  'Codex: add it to `$CODEX_HOME/AGENTS.override.md` if that file exists, otherwise to `$CODEX_HOME/AGENTS.md` (`$CODEX_HOME` is `~/.codex` unless it is set). Create the file if it is missing, never overwrite what is there, and put the text between the lines `<!-- shipyard habits start -->` and `<!-- shipyard habits end -->`. If those lines are already there, do not add it again. Cursor: you cannot change its rules yourself, so show the text and ask the student to add it as a User Rule: in Cursor, open Customize, then Rules, and add it under User Rules (in older Cursor versions: Cursor Settings, Rules, User Rules).';
+  'Codex: add it to `$CODEX_HOME/AGENTS.override.md` if that file exists, otherwise to `$CODEX_HOME/AGENTS.md` (`$CODEX_HOME` is `~/.codex` unless it is set). Create the file if it is missing. The text starts with the line `<!-- shipyard habits start -->` and ends with `<!-- shipyard habits end -->`: if the file already has those two lines, replace them and everything between them with the new text, otherwise add it at the end. Never change anything else in the file. Run this step again, even when it is marked done, whenever the student asks to update their habits. Cursor: you cannot change its rules yourself, so show the text and ask the student to add it as a User Rule: in Cursor, open Customize, then Rules, and add it under User Rules (in older Cursor versions: Cursor Settings, Rules, User Rules).';
 
 export const REWRITES = [
   // ---------- new-skill ----------
@@ -47,7 +47,7 @@ export const REWRITES = [
     file: 'setup/SKILL.md',
     find:
       '**10. `habits`** Why: a few working habits make Claude Code cheaper and safer.\n' +
-      'Show them the content of `${CLAUDE_PLUGIN_ROOT}/starter/CLAUDE.md`. Ask: "Add this to your global Claude settings file?" Only if they say yes, append it to `~/.claude/CLAUDE.md` (create the file if missing; never overwrite existing content).',
+      'Show them the content of `${CLAUDE_PLUGIN_ROOT}/starter/CLAUDE.md`. Ask: "Add this to your global Claude settings file?" Only if they say yes, write it into `~/.claude/CLAUDE.md` (create the file if missing). The text starts with the line `<!-- shipyard habits start -->` and ends with `<!-- shipyard habits end -->`. If the file already has those two lines, replace them and everything between them with the new text. If it has an older copy without them (it starts with `# Working habits (added by Shipyard)`), replace that heading and its list with the new text. Otherwise add it at the end. Never change anything else in the file. Run this step again, even when it is marked done, whenever the student asks to update their habits.',
     replace:
       '**10. `habits`** Why: a few working habits make your coding agent cheaper and safer.\n' +
       `Show them the content of \`{{ROOT}}/scripts/agents/habits.md\`. Ask: "Add these habits to your coding agent's settings?" Only if they say yes: ${HABITS_WHERE}`,

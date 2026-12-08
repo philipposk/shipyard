@@ -31,7 +31,7 @@ test('the deny JSON and the main reason are unchanged', () => {
   );
   assert.equal(REASON, 'Shipyard keeps your keys out of the chat. Use the Shipyard scripts instead (they never show the values).');
   const grep = evaluate({ tool_name: 'Bash', tool_input: { command: 'grep -rn KEY .' }, cwd: '/work/app' });
-  assert.equal(grep.reason, `${REASON} For a recursive search use the Grep tool, or add --exclude='.env*' (rg: -g '!.env*').`);
+  assert.equal(grep.reason, `${REASON} Add --exclude='.env*' and run it again (rg: -g '!.env*'), or search named folders.`);
 });
 
 const CWD = '/work/app';
