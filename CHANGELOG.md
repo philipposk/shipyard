@@ -4,6 +4,8 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+- `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.
+
 ## What changed in 0.11.0
 
 - New `stickman-shorts` skill: one fact-checked vertical 3D stickman short per run, in English and a second language, from topic to MP4 (research, fact-check before any voice cost, ElevenLabs or free Kokoro voices with word timings, timeline-driven Remotion and three.js scenes, sound mix at -14 LUFS, stills and contact sheet checks, render). `references/video-tools.md` covers ten outside video tools and skills: when each one earns its place and how to install only the one you need, pinned and recorded, instead of the whole list.
