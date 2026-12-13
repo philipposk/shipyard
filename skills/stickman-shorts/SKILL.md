@@ -20,12 +20,13 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, bef
 - Keys are read from the keys file by the script that needs them. Never print a key, never put one in the repo, never paste one into chat.
 - No brand logos or copyrighted characters. CC0 models only, recorded in `assets/README.md`.
 - Cheapest option that is still top quality. Paid voice (ElevenLabs) is worth it: robotic voices were the first complaint. Everything else in the pipeline is free.
+- Topic and format research on social media (Reddit, YouTube, X, TikTok, Instagram): read `references/social-research.md`. Read-only; never reuse someone else's video.
 - Outside tools: read `references/video-tools.md` before installing anything. Install one only for a named gap in this episode, never the whole list "just in case".
 - One episode per run. Start the next one only when the owner asked for several episodes or for episodes back to back (a standing ask in `docs/LEARNINGS.md` counts); otherwise stop after the hand-over.
 
 ## Steps
 
-1. **Pick** the next file from `docs/SEASON-1.md` or `research/TOPICS.md`. Each episode gets its own visual style: write a one-line style and a sound palette before scripting.
+1. **Pick** the next file from `docs/SEASON-1.md` or `research/TOPICS.md` (new topics and what viewers ask: `references/social-research.md`). Each episode gets its own visual style: write a one-line style and a sound palette before scripting.
 2. **Draft** 12 scenes: the hook in line 1, one story told step by step in words a 12-year-old gets, the skeptic's test, a turn, one big question, then the verdict stamp, a comment question and a teaser for the next file. About 150 words for 60 s, 200 for 75 to 80 s.
 3. **Fact-check** (helper with web search), then rewrite. Put sources and caveats in `episodes/<slug>/episode.json`, with `text_<lang>` for the second language (a native-sounding rewrite, not a word-for-word translation). Run `python3 tools/check_episode.py episodes/<slug>`.
 4. **Voice**: `python3 tools/voice_eleven.py episodes/<slug>`, then again with `--lang <code>` (ElevenLabs, word timings included). Free fallback: `uv run tools/voice.py` (Kokoro). Run it where the network allows it and commit the FLAC takes.
