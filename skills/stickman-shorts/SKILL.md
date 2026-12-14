@@ -24,17 +24,32 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, bef
 - Outside tools: read `references/video-tools.md` before installing anything. Install one only for a named gap in this episode, never the whole list "just in case".
 - One episode per run. Start the next one only when the owner asked for several episodes or for episodes back to back (a standing ask in `docs/LEARNINGS.md` counts); otherwise stop after the hand-over.
 
+## The owner's standing rules (every episode, every agent)
+
+These came from months of owner feedback. The pipeline repo's own rulebook (often `docs/map/RULES.md` or `docs/LEARNINGS.md`) holds the full dated list and wins where it is newer; check it before you ask the owner anything, so they never have to repeat themselves.
+
+- **Show, don't instruct.** When a video or a sample is ready, give the owner one link that plays it in the browser with one tap (a private viewer or gallery page). Never send steps to find a file, a GitHub file page, or a folder path alone. Add every finished video to the channel's one gallery page the same day.
+- **Shorts loop.** No "next episode" teaser at the end. The last line and last picture lead straight back into the first, so the replay reads as one continuous story. A small visual hint of the next video may sit near the end. Longer episodes may keep a voiced teaser only if the repo's rulebook says so.
+- **Two languages, native.** Every video ships in both languages. The second language is a native rewrite with its own natural phrasing, voiced as one whole continuous take, not cut into lines with inserted silence, sped up, or processed.
+- **Voices.** Characters never speak in the narrator's voice; each character gets its own distinct voice. Pick one main narrator voice per series and keep it.
+- **Pace.** Slow formats get silences between thoughts and music, never slowed speech. Leave a short gap between sentences; never cut off the last word (soft tail, short fade).
+- **Look.** No AI slop: one distinct visual style per series, real photos or real-looking assets where they help, meme-face expressions where they fit. Calm camera: few angles, no zoom pumping, smooth cuts.
+- **Physics.** Feet and hands really touch floors, desks and objects; nothing hovers. Arms move naturally; no hands resting or looping at the hips, no bobbing idle.
+- **Samples first.** Before building a new series, show style samples and the title list (one link) and get a yes.
+- **Keep everything.** Never delete an old version. A video counts as delivered only when its copy in the owner's archive is verified (same size, plays). Never write big video files to a shared space that is near its storage cap.
+- **Keep going.** When one video is done, start the next; when a usage limit resets, resume. Don't leave a usage window unused, but don't run sessions that collide at the limit.
+
 ## Steps
 
 1. **Pick** the next file from `docs/SEASON-1.md` or `research/TOPICS.md` (new topics and what viewers ask: `references/social-research.md`). Each episode gets its own visual style: write a one-line style and a sound palette before scripting.
-2. **Draft** 12 scenes: the hook in line 1, one story told step by step in words a 12-year-old gets, the skeptic's test, a turn, one big question, then the verdict stamp, a comment question and a teaser for the next file. About 150 words for 60 s, 200 for 75 to 80 s.
+2. **Draft** 12 scenes: the hook in line 1, one story told step by step in words a 12-year-old gets, the skeptic's test, a turn, one big question, then the verdict stamp and a comment question. Shorts end by leading back into line 1 so the video loops (no teaser for the next file). About 150 words for 60 s, 200 for 75 to 80 s.
 3. **Fact-check** (helper with web search), then rewrite. Put sources and caveats in `episodes/<slug>/episode.json`, with `text_<lang>` for the second language (a native-sounding rewrite, not a word-for-word translation). Run `python3 tools/check_episode.py episodes/<slug>`.
 4. **Voice**: `python3 tools/voice_eleven.py episodes/<slug>`, then again with `--lang <code>` (ElevenLabs, word timings included). Free fallback: `uv run tools/voice.py` (Kokoro). Run it where the network allows it and commit the FLAC takes.
 5. **Audio**: `python3 tools/assemble.py episodes/<slug> --keep-ms 220 --gap-line 0.18 --gap-scene 0.28` per language. It cuts silences over 0.25 s, adds score and effects from the `sound` cues, masters to -14 LUFS and writes `timeline.json`.
 6. **Scenes**: `src/episodes/<id>/`, timed only from the timeline, never from English spelling. Use the cast helpers in `src/engine/cast.tsx`, `<Model>` for glTF props, `t(en, el)` for all on-screen text, and the shared archive board for the last scene. Read the vendored three.js skills in the repo's skills folder first.
 7. **Check**: `npm run stills`, `npm run sheet -- <id>`, fix, repeat. Faces in the upper middle, characters 35 to 55% of frame height, labels above 62%, a close-up on every big reaction. Open the contact sheet image and look at it.
 8. **Render** each language: `npm run render -- <id>` with a 2-hour timeout, in the foreground, one at a time. Compress with `ffmpeg -i in.mp4 -c:v libx264 -crf 23 -c:a aac -b:a 192k -movflags +faststart out.mp4`. Extract 8 frames and look at them. Optional: transcribe the final audio (`references/video-tools.md`, Whisper) and compare it with the script to catch a skipped or garbled line.
-9. **Hand over** both MP4s, the contact sheet, what was not checked (usually the mix by ear), and the description text with sources, per language. Publishing is the owner's call.
+9. **Hand over** one link that plays both MP4s in the browser (add them to the gallery page), the contact sheet, what was not checked (usually the mix by ear), and the description text with sources, per language. Publishing is the owner's call.
 
 ## Done when
 

@@ -4,6 +4,7 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+- `stickman-shorts`: new "owner's standing rules" section (one playable link instead of instructions, looping shorts with no next-episode teaser, native second-language take, one voice per character, physics, samples first, keep every version). Steps 2 and 9 follow it.
 - `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.
 
 ## What changed in 0.11.0
