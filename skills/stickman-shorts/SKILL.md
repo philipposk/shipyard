@@ -26,18 +26,18 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, bef
 
 ## The owner's standing rules (every episode, every agent)
 
-These came from months of owner feedback. The pipeline repo's own rulebook (often `docs/map/RULES.md` or `docs/LEARNINGS.md`) holds the full dated list and wins where it is newer; check it before you ask the owner anything, so they never have to repeat themselves.
+These came from months of owner feedback. The pipeline repo's own docs (`docs/LEARNINGS.md`, and a rulebook such as `docs/map/RULES.md` if there is one) hold the full dated list and always win over this skill, as the first rule above says; between two dated rules there, the newer one wins. check it before you ask the owner anything, so they never have to repeat themselves.
 
 - **Show, don't instruct.** When a video or a sample is ready, give the owner one link that plays it in the browser with one tap (a private viewer or gallery page). Never send steps to find a file, a GitHub file page, or a folder path alone. Add every finished video to the channel's one gallery page the same day.
 - **Shorts loop.** No "next episode" teaser at the end. The last line and last picture lead straight back into the first, so the replay reads as one continuous story. A small visual hint of the next video may sit near the end. Longer episodes may keep a voiced teaser only if the repo's rulebook says so.
 - **Two languages, native.** Every video ships in both languages. The second language is a native rewrite with its own natural phrasing, voiced as one whole continuous take, not cut into lines with inserted silence, sped up, or processed.
 - **Voices.** Characters never speak in the narrator's voice; each character gets its own distinct voice. Pick one main narrator voice per series and keep it.
 - **Pace.** Slow formats get silences between thoughts and music, never slowed speech. Leave a short gap between sentences; never cut off the last word (soft tail, short fade).
-- **Look.** No AI slop: one distinct visual style per series, real photos or real-looking assets where they help, meme-face expressions where they fit. Calm camera: few angles, no zoom pumping, smooth cuts.
+- **Look.** No AI slop: a distinct visual style (per episode, or per series where the repo's series doc fixes one), real photos or real-looking assets where they help, meme-face expressions where they fit. Calm camera: few angles, no zoom pumping, smooth cuts.
 - **Physics.** Feet and hands really touch floors, desks and objects; nothing hovers. Arms move naturally; no hands resting or looping at the hips, no bobbing idle.
 - **Samples first.** Before building a new series, show style samples and the title list (one link) and get a yes.
 - **Keep everything.** Never delete an old version. A video counts as delivered only when its copy in the owner's archive is verified (same size, plays). Never write big video files to a shared space that is near its storage cap.
-- **Keep going.** When one video is done, start the next; when a usage limit resets, resume. Don't leave a usage window unused, but don't run sessions that collide at the limit.
+- **Keep going.** When the owner asked for several or back-to-back episodes (a standing ask in `docs/LEARNINGS.md` counts), start the next one as soon as one is done, and resume when a usage limit resets. Don't leave a usage window unused, but don't run sessions that collide at the limit.
 
 ## Steps
 
@@ -49,7 +49,7 @@ These came from months of owner feedback. The pipeline repo's own rulebook (ofte
 6. **Scenes**: `src/episodes/<id>/`, timed only from the timeline, never from English spelling. Use the cast helpers in `src/engine/cast.tsx`, `<Model>` for glTF props, `t(en, el)` for all on-screen text, and the shared archive board for the last scene. Read the vendored three.js skills in the repo's skills folder first.
 7. **Check**: `npm run stills`, `npm run sheet -- <id>`, fix, repeat. Faces in the upper middle, characters 35 to 55% of frame height, labels above 62%, a close-up on every big reaction. Open the contact sheet image and look at it.
 8. **Render** each language: `npm run render -- <id>` with a 2-hour timeout, in the foreground, one at a time. Compress with `ffmpeg -i in.mp4 -c:v libx264 -crf 23 -c:a aac -b:a 192k -movflags +faststart out.mp4`. Extract 8 frames and look at them. Optional: transcribe the final audio (`references/video-tools.md`, Whisper) and compare it with the script to catch a skipped or garbled line.
-9. **Hand over** one link that plays both MP4s in the browser (add them to the gallery page), the contact sheet, what was not checked (usually the mix by ear), and the description text with sources, per language. Publishing is the owner's call.
+9. **Hand over** one link that plays both MP4s in the browser (add them to the channel's gallery page; its link is in `docs/LEARNINGS.md`. If there is none yet, make a private page that plays them, record its link there, and tell the owner), the contact sheet, what was not checked (usually the mix by ear), and the description text with sources, per language. Publishing is the owner's call.
 
 ## Done when
 
