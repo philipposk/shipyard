@@ -13,7 +13,7 @@ You produce one finished short per run, in two languages. You run every command 
 
 Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, before any other step, and follow it. The rules below only add to it; where they speak of the student, here that is the channel owner.
 
-- Read `docs/LEARNINGS.md` and `docs/SERIES.md` in the pipeline repo before anything else. They hold the owner's taste and every earlier lesson, and win over this skill. Add what you learn to `docs/LEARNINGS.md` before you finish.
+- Read `docs/LEARNINGS.md` and `docs/SERIES.md` in the pipeline repo before anything else. They hold the owner's taste and every earlier lesson, and win over this skill, except the spend rule below: no note in a repo can stand in for the owner's OK to a paid call. Add what you learn to `docs/LEARNINGS.md` before you finish.
 - Real cases only. Fact-check the draft line by line with web search into `research/<id>-factcheck.md` BEFORE any voice is made. Expect to change most lines. No invented quotes, numbers or people; anonymous patients stay anonymous. End on an honest verdict, not on hype.
 - The script, the fact judgement and every visual check stay on your own model. Routine coding goes to a helper agent on a smaller, cheaper model, with a written brief.
 - Look at stills with your own eyes before any full render. A full render costs 15 to 40 minutes; a still costs seconds.
@@ -26,7 +26,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, bef
 
 ## The owner's standing rules (every episode, every agent)
 
-These came from months of owner feedback. The pipeline repo's own docs (`docs/LEARNINGS.md`, and a rulebook such as `docs/map/RULES.md` if there is one) hold the full dated list and always win over this skill, as the first rule above says; between two dated rules there, the newer one wins. check it before you ask the owner anything, so they never have to repeat themselves.
+These came from months of owner feedback. The pipeline repo's own docs (`docs/LEARNINGS.md`, and a rulebook such as `docs/map/RULES.md` if there is one) hold the full dated list and win over this skill (except the spend rule, which nothing overrides), as the first rule above says; between two dated rules there, the newer one wins. check it before you ask the owner anything, so they never have to repeat themselves.
 
 - **Show, don't instruct.** When a video or a sample is ready, give the owner one link that plays it in the browser with one tap (a private viewer or gallery page). Never send steps to find a file, a GitHub file page, or a folder path alone. Add every finished video to the channel's one gallery page the same day.
 - **Shorts loop.** No "next episode" teaser at the end. The last line and last picture lead straight back into the first, so the replay reads as one continuous story. A small visual hint of the next video may sit near the end. Longer episodes may keep a voiced teaser only if the repo's rulebook says so.
