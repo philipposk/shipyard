@@ -19,7 +19,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new-app/references/working-rules.md` now, bef
 - Look at stills with your own eyes before any full render. A full render costs 15 to 40 minutes; a still costs seconds.
 - Keys are read from the keys file by the script that needs them. Never print a key, never put one in the repo, never paste one into chat.
 - No brand logos or copyrighted characters. CC0 models only, recorded in `assets/README.md`.
-- Cheapest option that is still top quality. Paid voice (ElevenLabs) is worth it: robotic voices were the first complaint. Everything else in the pipeline is free.
+- Cheapest option that is still top quality, and free by default. **Ask the owner before ANY spend of his money, every time**: every paid API call or credit (AI image or video generation through OpenRouter or similar, paid TTS, top-ups, upgrades), with the estimated cost, however small. An earlier OK does not carry over to a new job. Free route first: code-drawn looks (Remotion, three.js, pycairo, Blender), free voice tiers and local models.
 - Topic and format research on social media (Reddit, YouTube, X, TikTok, Instagram): read `references/social-research.md`. Read-only; never reuse someone else's video.
 - Outside tools: read `references/video-tools.md` before installing anything. Install one only for a named gap in this episode, never the whole list "just in case".
 - One episode per run. Start the next one only when the owner asked for several episodes or for episodes back to back (a standing ask in `docs/LEARNINGS.md` counts); otherwise stop after the hand-over.
