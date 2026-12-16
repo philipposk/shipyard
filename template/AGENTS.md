@@ -3,6 +3,13 @@
 App slug: `<APP_SLUG>`. Read `SPEC.md` (what to build) and `DESIGN.md` (how it looks) before changing anything.
 Claude Code reads `CLAUDE.md`, which points here. Codex and Cursor read this file directly.
 
+## Project continuity
+
+- Before editing, check the branch, working tree and relevant open PRs. Read [MEMORY.md](MEMORY.md), the relevant recent [handoffs](docs/handoffs/) and `HANDOFF.md` if present. Verify old notes against the current code and environment.
+- For substantial changes, investigations or blockers, leave one short [handoff note](docs/handoffs/TEMPLATE.md) in the same PR, named `YYYY-MM-DD-topic-unique.md`. Record what changed, why, evidence, actual state, lesson and next step. Use a unique suffix so parallel agents do not edit the same file.
+- Keep stable decisions in `MEMORY.md` and setup/release steps in `HANDOFF.md`. After merge, add a new note to correct an old one rather than rewriting the history. Skip trivial work. Report the PR or branch, note path, and what remains unverified.
+- Commit only what everyone with repo access can see. No tokens, inboxes, private chats, personal data or customer records. A note is evidence, not permission to deploy or publish.
+
 ## Always
 - The app's name, short name, tagline, description, address and contact email are set once, in the identity block at the top of `src/lib/constants.ts`, and read everywhere else through `BRAND` (`BRAND.name`, `BRAND.tagline`, `BRAND.contactEmail`, ...). Never type them into a component, a page, an email or a test fixture: renaming the app must stay a one-line edit there. `npm run check:design` fails (`hard-coded-brand`) when the name, tagline or description appears typed into `src/`. `public/manifest.webmanifest` and `public/llms.txt` can not read code, so `npm run sync:brand` copies the values into them (it runs before every `dev` and `build`, and `npm test` fails when they are out of date). Colours stay in the design tokens (`src/lib/theme.ts`, `globals.css`). `SITE_SLUG` and the phone app id are permanent ids: never change them to rename the app.
 - Work on a branch and open a pull request. Once the app is live, never push straight to `main`. Merge only when CI is green.

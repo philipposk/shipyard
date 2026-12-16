@@ -109,6 +109,24 @@ test('scaffold copies the template, fills placeholders and starts git', async ()
   }
 });
 
+test('scaffold includes the shared handoff entry points', async () => {
+  const parent = parentDir();
+  const result = await S.scaffold({ slug: 'handoff-test', parent });
+  const dir = result.dir;
+  const rules = await read(dir, 'AGENTS.md');
+  assert.match(rules, /\[MEMORY\.md\]\(MEMORY\.md\)/);
+  assert.match(rules, /\(docs\/handoffs\/TEMPLATE\.md\)/);
+  assert.equal((await read(dir, 'CLAUDE.md')).trim(), '@AGENTS.md');
+  const memory = await read(dir, 'MEMORY.md');
+  assert.match(memory, /\(docs\/RELEASE-CHECKS\.md\)/);
+  assert.match(memory, /HANDOFF\.md/);
+  const template = await read(dir, 'docs/handoffs/TEMPLATE.md');
+  for (const field of ['Scope', 'Change', 'Why', 'Evidence', 'State', 'Lesson', 'Next']) {
+    assert.match(template, new RegExp(`^- ${field}: `, 'm'));
+  }
+  assert.equal(existsSync(path.join(dir, 'HANDOFF.md')), false, 'do not claim a finished operating runbook');
+});
+
 test('scaffold accepts the top-nav layout and sets LAYOUT', async () => {
   const parent = parentDir();
   const r = await S.scaffold({ slug: 'top-app', name: 'Top', description: 'd', parent, layout: 'top-nav' });
