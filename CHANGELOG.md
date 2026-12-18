@@ -4,6 +4,7 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+- `stickman-shorts`: more owner rules (17-18 Dec): free picture and clip routes and no bought credits, frame-check every AI clip, upbeat intro songs with loop stings, no digital silence between voice pieces, cutting the teaser off old videos with a 3-part check, one queue for a shared free voice quota, check your own fixes, long jobs as background agents.
 - `stickman-shorts`: new "owner's standing rules" section (one playable link instead of instructions, looping shorts with no next-episode teaser, native second-language take, one voice per character, physics, samples first, keep every version). Steps 2 and 9 follow it.
 - `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.
 
