@@ -44,7 +44,7 @@ test('SQL is built only from validated names', () => {
   assert.match(sql, /values \('notes'\) on conflict \(slug\) do nothing;/);
   assert.ok(!/\bpublic\b/.test(sql.replace(/ from public;/g, ';')));
   // The file name goes in as an SQL string with quotes doubled.
-  assert.match(S.migrationSql('app_notes', "0001_o'brien.sql", 'select 1'), /values \('0001_o''brien\.sql'\)/);
+  assert.match(S.migrationSql('app_notes', "0001_o'brien.sql", 'select 1'), /values \('0001_o''brien\.sql', null\)/);
   assert.match(S.migrationSql('app_notes', '0001.sql', 'select 1'), /^set local search_path to "app_notes", extensions;/);
   assert.throws(() => S.sqlLiteral('line\nbreak'), { name: 'ProvisionError' });
   assert.equal(S.sqlLiteral("it's"), "'it''s'");
@@ -366,9 +366,31 @@ test('strict: begin/commit and friends inside a marker block are removed with th
 
 test('strict: schema setup keeps functions private by default', () => {
   const sql = S.createSchemaSql('app_notes', 'notes');
-  assert.match(sql, /alter default privileges in schema "app_notes" revoke execute on functions from public;/);
+  assert.doesNotMatch(sql, /revoke execute on functions/, 'Postgres ignores that for a single schema');
+  assert.match(S.migrationSql('app_notes', '0001.sql', 'select 1', 'abc'), /values \('0001\.sql', 'abc'\);\nselect 1\n;\nrevoke execute on all functions in schema "app_notes" from public;/);
   assert.equal(S.revokePublicFunctionsSql('app_notes'), 'revoke execute on all functions in schema "app_notes" from public;');
   assert.throws(() => S.revokePublicFunctionsSql('public'), { name: 'ProvisionError' });
+});
+
+test('ordinary sentences and names in data are left alone, real names in strings are not', () => {
+  const t = (sql) => S.transformMigration(sql, { schema: 'app_x', file: 'f.sql' }).sql;
+  const seed = "insert into public.items (title) values ('Your list is public. Anyone can open it.'), ('example.com'), ('photo.jpg'), ('Mr. Smith'), ('node.js');";
+  assert.equal(t(seed), seed.replace('into public.', 'into app_x.'));
+  assert.match(t("select 1; create table public.t (id bigint default nextval('public.t_seq'));".slice(10)), /nextval\('app_x\.t_seq'\)/);
+  assert.match(t("create or replace function public.f() returns int language sql as 'select count(*)::int from public.items';"), /from app_x\.items/);
+  for (const bad of ["create table public.t (id bigint default nextval('other.seq'));", "create table public.t (id oid default 'other.t'::regclass);", "create function public.f() returns bool language sql as $$ select has_table_privilege('anon', 'other.t', 'select') $$;"]) {
+    assert.throws(() => t(bad), /outside the app's own schema/, bad);
+  }
+});
+
+test('a privacy rule that calls a function nobody may run is caught, with the missing line', () => {
+  const policy = 'create policy "mine" on app_x.items for select to authenticated using (list_id in (select app_x.my_lists()));';
+  const fn = 'create function app_x.my_lists() returns setof uuid language sql as $$ select id from app_x.lists $$;';
+  const check = (sql) => S.assertPolicyFunctionsGranted([{ file: '0004.sql', sql }], 'app_x');
+  assert.throws(() => check(`${fn}\n${policy}`), (e) => /grant execute on function public\.my_lists\(\.\.\.\) to authenticated;/.test(e.message));
+  check(`${fn}\ngrant execute on function app_x.my_lists() to authenticated;\n${policy}`);
+  check(`${fn}\ngrant execute on all functions in schema app_x to authenticated;\n${policy}`);
+  check(`${fn}\n${policy.replace('to authenticated', 'to service_role')}`);
 });
 
 test('strict: a battery of ordinary student SQL is accepted', () => {

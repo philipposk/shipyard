@@ -9,7 +9,8 @@
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { ProvisionError, readAppConfig, originOf } from './common.mjs';
+import { ProvisionError, readAppConfig, originOf, isLocalOrigin, assertEnvMatchesProject } from './common.mjs';
+import { identify } from '../lib/app-identity.mjs';
 import { parseEnv } from '../lib/secrets.mjs';
 import { createSupabase, supabaseFromEnv, randomPassword } from '../verify/supabase.mjs';
 import { schemaMismatchMessage } from '../verify/shared-guard.mjs';
@@ -47,11 +48,13 @@ async function readEnvLocal(appDir) {
 }
 
 /**
- * @param {{ appDir: string, email?: string, url?: string, open?: boolean, resetPassword?: boolean, opener?: (url: string) => Promise<boolean> }} options
+ * @param {{ appDir: string, email?: string, url?: string, open?: boolean, resetPassword?: boolean, opener?: (url: string) => Promise<boolean>, fetch?: typeof fetch }} options
  */
-export async function makeOwner({ appDir, email, url, open = true, resetPassword = false, opener = openInBrowser }) {
+export async function makeOwner({ appDir, email, url, open = true, resetPassword = false, opener = openInBrowser, fetch: doFetch = fetch }) {
   const config = await readAppConfig(appDir);
   const env = await readEnvLocal(appDir);
+  // A .env.local copied from another app would make the owner an admin in that app.
+  assertEnvMatchesProject(config, env.get('NEXT_PUBLIC_SUPABASE_URL'));
 
   const ownerEmail = String(email ?? env.get('ADMIN_EMAIL') ?? '').trim().toLowerCase();
   if (!ownerEmail) {
@@ -112,6 +115,13 @@ export async function makeOwner({ appDir, email, url, open = true, resetPassword
   const profile = await loadProfile().catch(() => null);
   const known = profile?.apps?.find((a) => a.slug === config.slug);
   const base = originOf(url || known?.url || env.get('NEXT_PUBLIC_SITE_URL') || 'http://localhost:3000');
+  // The link signs in as the admin. Never open it on a site that is not this app (a vercel.app name can be a stranger's).
+  if (open && !isLocalOrigin(base)) {
+    const { who } = await identify(base, config.slug, { fetch: doFetch });
+    if (who === 'other' || who === 'unknown') {
+      throw new ProvisionError(`The owner's account is ready, but no sign-in link was opened: ${base} ${who === 'other' ? 'shows a different app' : 'does not answer like this app (its /api/health page is missing or not reachable)'}. Run deploy.mjs to get the right address, then run this again.`, { reason: 'not-this-app', site: base });
+    }
+  }
   let opened = false;
   let linkMade = false;
   if (open) {

@@ -21,6 +21,7 @@ const unquote = (s) => s.replace(/^"|"$/g, '');
  *   rolconfig        array of "name=value" (default: statement_timeout + a db_schemas list), or null for "not set"
  *   schemas          extra schemas that exist
  *   owners           { schema: [slugs] } schemas that already hold a Shipyard app
+ *   ownerId          { slug: id } the app id a schema was made with
  *   noMarker         [schemas] that exist without the _shipyard_app table
  *   authConfig       sign-in settings
  *   projectStatus    default ACTIVE_HEALTHY
@@ -55,6 +56,7 @@ export function makeSharedProject(opts = {}) {
     grants: [{ grantee: 'authenticated', table_name: 'profiles', privilege_type: 'SELECT', is_grantable: 'NO' }],
     functions: [{ name: 'public.handle_new_user()', def: 'abc123' }],
     writes: [],
+    hashes: new Map(),
     reads: [],
     patches: [],
     calls: [],
@@ -93,12 +95,12 @@ export function makeSharedProject(opts = {}) {
     if (m) return state.schemas.has(m[1]) ? [{ found: 1 }] : [];
     m = /to_regclass\('"([^"]+)"\._shipyard_app'\)/.exec(q);
     if (m) return [{ found: state.apps.has(m[1]) }];
-    m = /select slug from "([^"]+)"\._shipyard_app/.exec(q);
-    if (m) return [...(state.apps.get(m[1])?.slugs ?? [])].map((slug) => ({ slug }));
+    m = /select slug, .* from "([^"]+)"\._shipyard_app/.exec(q);
+    if (m) return [...(state.apps.get(m[1])?.slugs ?? [])].map((slug) => ({ slug, app_id: state.apps.get(m[1]).ids?.get(slug) ?? opts.ownerId?.[slug] ?? null }));
     m = /to_regclass\('"([^"]+)"\._shipyard_migrations'\)/.exec(q);
     if (m) return [{ found: state.apps.has(m[1]) }];
-    m = /select name from "([^"]+)"\._shipyard_migrations/.exec(q);
-    if (m) return [...(state.apps.get(m[1])?.applied ?? [])].map((name) => ({ name }));
+    m = /select name, .* from "([^"]+)"\._shipyard_migrations/.exec(q);
+    if (m) return [...(state.apps.get(m[1])?.applied ?? [])].map((name) => ({ name, hash: state.hashes.get(name) ?? null }));
     return null;
   };
 
@@ -110,8 +112,10 @@ export function makeSharedProject(opts = {}) {
     }
     m = /insert into "([^"]+)"\._shipyard_app \(slug\) values \('([^']+)'\)/.exec(q);
     if (m) state.apps.get(m[1]).slugs.add(m[2]);
-    m = /insert into "([^"]+)"\._shipyard_migrations \(name\) values \('((?:[^']|'')*)'\)/.exec(q);
-    if (m) state.apps.get(m[1]).applied.add(m[2].replace(/''/g, "'"));
+    m = /insert into "([^"]+)"\._shipyard_migrations \(name, hash\) values \('((?:[^']|'')*)', '(\w+)'\)/.exec(q);
+    if (m) { state.apps.get(m[1]).applied.add(m[2].replace(/''/g, "'")); state.hashes.set(m[2], m[3]); }
+    m = /update "([^"]+)"\._shipyard_app set app_id = '([^']+)' where slug = '([^']+)'/.exec(q);
+    if (m) { const a = state.apps.get(m[1]); a.ids ??= new Map(); if (!a.ids.has(m[3])) a.ids.set(m[3], m[2]); }
     m = /alter role authenticator set pgrst\.db_schemas = '((?:[^']|'')*)'/i.exec(q);
     if (m) {
       let value = m[1].replace(/''/g, "'");
@@ -169,6 +173,9 @@ export function makeSharedProject(opts = {}) {
         return json(rows);
       }
       state.writes.push(q);
+      // The note that a file ran must be new (primary key), so the same step can not run twice.
+      const note = /insert into "([^"]+)"\._shipyard_migrations \(name, hash\) values \('([^']*)'/.exec(q);
+      if (note && state.apps.get(note[1])?.applied.has(note[2])) return json({ message: 'duplicate key value violates unique constraint "_shipyard_migrations_pkey"' }, 400);
       const hook = opts.onWrite?.(q, state);
       if (hook instanceof Response) return hook;
       // The compare-and-set in the statement that saves the schema list: it fails if the list is not what was read.
@@ -177,7 +184,8 @@ export function makeSharedProject(opts = {}) {
         const expected = cas[1] === 'null' ? null : cas[2].replace(/''/g, "'");
         const entry = (state.rolconfig ?? []).find((x) => x.startsWith('pgrst.db_schemas='));
         const current = entry ? entry.slice('pgrst.db_schemas='.length) : null;
-        if (current !== expected) return json({ message: 'shipyard: the exposed schema list changed meanwhile, nothing written' }, 400);
+        const wanted = /if cur = '((?:[^']|'')*)' then return/.exec(q)?.[1];
+        if (current !== expected && current !== wanted) return json({ message: 'shipyard: the exposed schema list changed meanwhile, nothing written' }, 400);
       }
       applyWrite(q);
       return json([]);

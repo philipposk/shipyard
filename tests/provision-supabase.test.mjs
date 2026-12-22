@@ -30,6 +30,7 @@ function makeSupabase({ projects = [], authConfig, keys, failSql, orgPlans } = {
     projects: projects.map((p) => ({ ...p })),
     authConfig: { site_url: 'http://localhost:3000', uri_allow_list: '', ...(authConfig ?? {}) },
     applied: new Set(),
+    hashes: new Map(),
     tables: [],
     calls: [],
     sql: [],
@@ -43,7 +44,7 @@ function makeSupabase({ projects = [], authConfig, keys, failSql, orgPlans } = {
     state.calls.push({ route, auth: init.headers?.Authorization, body, search: u.search });
     if (route === 'GET /projects') return json(state.projects);
     const om = /^GET \/organizations\/([^/]+)$/.exec(route);
-    if (om && orgPlans) return orgPlans[om[1]] ? json({ slug: om[1], plan: orgPlans[om[1]] }) : json({ message: 'not found' }, 404);
+    if (om) return (orgPlans ?? { [om[1]]: 'free' })[om[1]] ? json({ slug: om[1], plan: (orgPlans ?? { [om[1]]: 'free' })[om[1]] }) : json({ message: 'not found' }, 404);
     if (route === 'POST /projects') {
       const project = { id: REF, ref: REF, name: body.name, organization_slug: body.organization_slug, status: 'COMING_UP', region: body.region_selection?.code };
       state.projects.push(project);
@@ -62,10 +63,10 @@ function makeSupabase({ projects = [], authConfig, keys, failSql, orgPlans } = {
       state.sql.push(body.query);
       const failure = failSql?.(body.query, state);
       if (failure) return failure;
-      if (body.query.includes('select name from public._shipyard_migrations')) return json([...state.applied].map((name) => ({ name })));
+      if (body.query.includes('select name, hash from public._shipyard_migrations')) return json([...state.applied].map((name) => ({ name, hash: state.hashes.get(name) ?? null })));
       if (body.query.includes('information_schema.tables')) return json((state.tables ?? []).map((table_name) => ({ table_name })));
-      const ins = /insert into public\._shipyard_migrations \(name\) values \('((?:[^']|'')*)'\)/.exec(body.query);
-      if (ins) state.applied.add(ins[1].replace(/''/g, "'"));
+      const ins = /insert into public\._shipyard_migrations \(name, hash\) values \('((?:[^']|'')*)', '(\w+)'\)/.exec(body.query);
+      if (ins) { state.applied.add(ins[1].replace(/''/g, "'")); state.hashes.set(ins[1], ins[2]); }
       return json([]);
     }
     if (/^GET \/projects\/[^/]+\/api-keys$/.test(route)) {
@@ -276,6 +277,43 @@ test('the limit counts projects in other organizations too, before anything is c
     (e) => e.data.reason === 'free-limit' && /another organization/.test(e.message) && /--shared <project id>/.test(e.message) && !/--reuse/.test(e.message),
   );
   assert.equal(fake.count('POST /projects'), 0);
+});
+
+test('when the plan can not be read, nobody is told they are on the free plan: Supabase decides', async () => {
+  const { dir } = await makeApp();
+  const fake = makeSupabase({
+    orgPlans: {},
+    projects: ['aaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbb'].map((ref) => ({ id: ref, ref, name: ref, organization_slug: 'my-org', status: 'ACTIVE_HEALTHY' })),
+  });
+  await P.provisionSupabase({ appDir: dir }, deps(fake));
+  assert.equal(fake.count('POST /projects'), 1);
+});
+
+test('a database file edited after it ran is noticed, and a lost answer never runs a step twice', async () => {
+  const { dir } = await makeApp();
+  let ran = 0;
+  const lost = new Response(JSON.stringify({ message: 'gateway timeout' }), { status: 504 });
+  const fake = makeSupabase({
+    failSql: (q, state) => {
+      const key = /insert into public\._shipyard_migrations \(name, hash\) values \('([^']+)', '(\w+)'/.exec(q);
+      if (!key || !q.includes('create table if not exists public.items')) return null;
+      if (state.applied.has(key[1])) return new Response(JSON.stringify({ message: 'duplicate key value violates unique constraint "_shipyard_migrations_pkey"' }), { status: 400 });
+      ran += 1;
+      state.applied.add(key[1]);
+      state.hashes.set(key[1], key[2]);
+      return lost; // the work was done, the answer never arrived
+    },
+  });
+  const first = await P.provisionSupabase({ appDir: dir }, deps(fake));
+  assert.equal(first.ok, true);
+  assert.equal(ran, 1);
+
+  const file = path.join(dir, 'supabase', 'migrations', '0002_items.sql');
+  const text = await readFile(file, 'utf8');
+  await writeFile(file, `-- a new comment and   spacing change nothing\n${text}`);
+  await P.provisionSupabase({ appDir: dir }, deps(fake));
+  await writeFile(file, `${text}\nalter table public.items add column extra text;\n`);
+  await assert.rejects(() => P.provisionSupabase({ appDir: dir }, deps(fake)), (e) => e.data.reason === 'migration-changed' && /0002_items\.sql/.test(e.message));
 });
 
 test('a limit refusal from Supabase itself becomes the friendly message', async () => {

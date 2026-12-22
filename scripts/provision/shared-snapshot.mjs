@@ -31,8 +31,10 @@ export function fingerprintQueries(schema) {
   const s = sqlLiteral(assertSchemaName(schema));
   return [
     { key: 'policies', sql: hashed('policies', `select concat_ws('|', schemaname, tablename, policyname, permissive, roles::text, cmd, qual, with_check) from pg_policies where schemaname <> ${s}`) },
-    // relfilenode changes when a table is emptied by TRUNCATE or rewritten by VACUUM FULL / CLUSTER (not for materialized views: they are refreshed on purpose).
-    { key: 'relations', sql: hashed('relations', `select concat_ws('|', n.nspname, c.relname, c.relkind::text, case when c.relkind = 'm' then '' else c.relfilenode::text end, c.relrowsecurity::text, c.relforcerowsecurity::text, coalesce(c.relacl::text, ''), pg_get_userbyid(c.relowner)) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname <> ${s} and ${NOT_SYSTEM('n.nspname')} and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f') and not c.relispartition`) },
+    { key: 'relations', sql: hashed('relations', `select concat_ws('|', n.nspname, c.relname, c.relkind::text, c.relrowsecurity::text, c.relforcerowsecurity::text, coalesce(c.relacl::text, ''), pg_get_userbyid(c.relowner)) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname <> ${s} and ${NOT_SYSTEM('n.nspname')} and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f') and not c.relispartition`) },
+    // relfilenode changes when a table is emptied by TRUNCATE or rewritten by VACUUM FULL / CLUSTER. Other apps do that
+    // themselves in normal use (a cache table), and the app's own files can not, so it is mentioned but never stops a run.
+    { key: 'rewritten', sql: hashed('rewritten', `select concat_ws('|', n.nspname, c.relname, c.relfilenode::text) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname <> ${s} and ${NOT_SYSTEM('n.nspname')} and c.relkind = 'r'`) },
     { key: 'columnAcls', sql: hashed('columnAcls', `select concat_ws('|', n.nspname, c.relname, a.attname, a.attacl::text) from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace where a.attacl is not null and n.nspname <> ${s} and ${NOT_SYSTEM('n.nspname')}`) },
     { key: 'functions', sql: hashed('functions', `select concat_ws('|', n.nspname, p.oid::regprocedure::text, md5(pg_get_functiondef(p.oid)), coalesce(p.proacl::text, ''), pg_get_userbyid(p.proowner), p.prosecdef::text) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname <> ${s} and ${NOT_SYSTEM('n.nspname')} and p.prokind in ('f', 'p') and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')`) },
     { key: 'schemaAcls', sql: hashed('schemaAcls', `select concat_ws('|', nspname, coalesce(nspacl::text, ''), pg_get_userbyid(nspowner)) from pg_namespace where nspname <> ${s} and nspname !~ '^pg_(toast|temp)'`) },
@@ -121,7 +123,7 @@ export async function takeSnapshot({ auth, ref, exec, api, now = () => new Date(
 
 const EVERYWHERE_LABELS = {
   policies: 'The privacy rules (policies) outside the app\'s own schema',
-  relations: 'The tables, views or sequences outside the app\'s own schema (one was added, removed, emptied or rewritten, row-level security was switched on or off, or its permissions changed)',
+  relations: 'The tables, views or sequences outside the app\'s own schema (one was added or removed, row-level security was switched on or off, or its permissions changed)',
   columnAcls: 'The column permissions outside the app\'s own schema',
   functions: 'The functions outside the app\'s own schema (or who may run them)',
   schemaAcls: 'The permissions on the schemas themselves',
@@ -143,7 +145,7 @@ const allowEntries = (raw) => String(raw ?? '').split(',').map((s) => s.trim()).
  *   schema            the app's schema
  *   dbSchemasAfter    the exact list the API role should now expose
  *   allowListAdds     the addresses this run may have added to the redirect list
- * Returns { ok, unexpected: [plain sentences], allowed: [plain sentences] }.
+ * Returns { ok, unexpected: [plain sentences], allowed: [plain sentences], notices: [plain sentences] }.
  */
 export function diffSnapshots(pre, post, expect) {
   const unexpected = [];
@@ -210,7 +212,11 @@ export function diffSnapshots(pre, post, expect) {
     if (!a || !b) continue;
     if (a.count !== b.count || a.hash !== b.hash) unexpected.push(`${label} changed (${a.count} before, ${b.count} after).`);
   }
-  return { ok: unexpected.length === 0, unexpected, allowed };
+  const notices = [];
+  const r0 = pre.everywhere?.rewritten;
+  const r1 = post.everywhere?.rewritten;
+  if (r0 && r1 && r0.count === r1.count && r0.hash !== r1.hash) notices.push('While this was running, another app emptied or rewrote one of its own tables. That is normal for tables it uses as a cache.');
+  return { ok: unexpected.length === 0, unexpected, allowed, notices };
 }
 
 /**
@@ -254,16 +260,28 @@ export async function probeSchemas({ fetch: doFetch, url, anonKey, schemas, slee
   return result;
 }
 
-/** Exact commands that put the project's sign-in and API settings back as they were before. */
-export function restoreCommands({ pre, schema, schemaCreated }) {
+/**
+ * Exact commands that take this run's own additions out again. Built from how the project looks now (`post`), so another
+ * app that was added meanwhile is kept; anything that was there before and is gone now is put back.
+ * `added`: the redirect addresses this run added. `platformList`: the served schemas when the role had no list before.
+ */
+export function restoreCommands({ pre, post, schema, schemaCreated, added = [], platformList = null }) {
+  const union = (a, b) => [...new Set([...a, ...b])];
+  const before = splitSchemaList(pre.apiRole.dbSchemas.raw);
+  const now = splitSchemaList(post?.apiRole.dbSchemas.raw ?? '');
+  const hadIt = before.includes(schema);
+  const schemas = union(before, now).filter((s) => s !== schema || hadIt);
+  const nothingElse = before.length === 0 && schemas.every((s) => (platformList ?? []).includes(s));
+  const raw = post === undefined || schemas.join() === before.join() ? pre.apiRole.dbSchemas.raw : nothingElse ? null : schemas.join(', ');
   const lines = [];
   lines.push('Run this in the Supabase dashboard > SQL Editor to put the API schema list back:');
-  lines.push(...restoreDbSchemasSql(pre.apiRole.dbSchemas.raw).split('\n').map((l) => `  ${l}`));
+  lines.push(...restoreDbSchemasSql(raw).split('\n').map((l) => `  ${l}`));
   lines.push('In Supabase dashboard > Authentication > URL Configuration, set:');
   lines.push(`  Site URL: ${pre.auth.siteUrl || '(empty)'}`);
-  const before = allowEntries(pre.auth.uriAllowList);
-  lines.push(`  Redirect URLs (exactly these, one per line)${before.length === 0 ? ': none' : ':'}`);
-  for (const u of before) lines.push(`    ${u}`);
+  const old = allowEntries(pre.auth.uriAllowList);
+  const urls = union(old, allowEntries(post?.auth.uriAllowList ?? '')).filter((u) => old.includes(u) || !added.includes(u));
+  lines.push(`  Redirect URLs (exactly these, one per line)${urls.length === 0 ? ': none' : ':'}`);
+  for (const u of urls) lines.push(`    ${u}`);
   if (schemaCreated) {
     lines.push('Only if you also want the app\'s own space gone (this DELETES everything in it):');
     lines.push(`  ${dropSchemaSql(schema)}`);

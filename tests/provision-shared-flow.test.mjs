@@ -129,9 +129,10 @@ test('a real run makes only the allowed changes and records them', async () => {
     // The only role statement is the schema list, written by the compare-and-set block.
     assert.ok(!/\balter\s+role\b/i.test(q) || (/^do \$shipyard\$/i.test(q.trim()) && (q.match(/alter\s+role/gi) ?? []).length === 1 && /alter role authenticator set pgrst\.db_schemas = /.test(q)));
   }
-  // The schema's functions were taken away from everybody by default, after the files ran.
-  assert.ok(fake.state.writes.some((q) => q === `revoke execute on all functions in schema "${schema}" from public;`));
-  assert.ok(fake.state.writes.findIndex((q) => q.startsWith('revoke execute on all functions')) > fake.state.writes.findIndex((q) => q.includes('items_user_id_idx')));
+  // The schema's functions are taken away from everybody in the same step that makes them.
+  for (const q of fake.state.writes.filter((w) => w.includes('_shipyard_migrations (name, hash)'))) {
+    assert.ok(q.trimEnd().endsWith(`revoke execute on all functions in schema "${schema}" from public;`));
+  }
   // The list is written only if it is still what was read (compare-and-set).
   const casWrite = fake.state.writes.find((q) => /^do \$shipyard\$/.test(q));
   assert.match(casWrite, /cur is distinct from 'public, storage, graphql_public' then/);
@@ -255,6 +256,33 @@ test('a schema that another app already owns is refused and nothing is written',
   assert.equal((await readAppConfig(dir)).shared, undefined);
 });
 
+test('another app with the same name is not taken for this one', async () => {
+  const { slug, dir, schema } = await makeApp();
+  for (const ownerId of [{ [slug]: 'some-other-id' }, undefined]) {
+    const fake = makeSharedProject({ owners: { [schema]: [slug] }, ownerId });
+    await assert.rejects(() => run({ appDir: dir }, fake), (e) => e.data.reason === 'schema-taken' && /different app that is also called/.test(e.message));
+    assert.deepEqual(fake.state.writes, []);
+  }
+});
+
+test('after "something unexpected changed", the next run does not take the changed project for normal', async () => {
+  const { dir } = await makeApp();
+  const fake = makeSharedProject({ onWrite: (q, state) => { if (q.includes('items_user_id_idx')) state.snap.policies = { n: 2, h: 'a-new-open-policy' }; } });
+  await assert.rejects(() => run({ appDir: dir }, fake), (e) => e.data.reason === 'unexpected-change');
+  const writes = fake.state.writes.length;
+  await assert.rejects(() => run({ appDir: dir }, fake), (e) => e.data.reason === 'unresolved-change' && /--accept-changes/.test(e.message));
+  assert.equal(fake.state.writes.length, writes);
+  assert.equal((await run({ appDir: dir, acceptChanges: true }, fake)).ok, true);
+  assert.equal((await run({ appDir: dir }, fake)).ok, true);
+});
+
+test('another app emptying its own cache table is mentioned but does not stop the run', async () => {
+  const { dir } = await makeApp();
+  const fake = makeSharedProject({ onWrite: (q, state) => { if (q.includes('items_user_id_idx')) state.snap.rewritten = { n: 1, h: 'moved' }; } });
+  const result = await run({ appDir: dir }, fake);
+  assert.ok(result.warnings.some((w) => /cache/.test(w)));
+});
+
 test('an existing schema without the Shipyard marker table is refused too', async () => {
   const { dir, schema } = await makeApp();
   const fake = makeSharedProject({ noMarker: [schema] });
@@ -264,7 +292,8 @@ test('an existing schema without the Shipyard marker table is refused too', asyn
 
 test('a schema this app owns continues where it left off', async () => {
   const { slug, dir, schema } = await makeApp();
-  const fake = makeSharedProject({ owners: { [schema]: [slug] } });
+  const { appId } = await readAppConfig(dir);
+  const fake = makeSharedProject({ owners: { [schema]: [slug] }, ownerId: { [slug]: appId } });
   fake.state.apps.get(schema).applied.add('0001_profiles.sql');
   const result = await run({ appDir: dir }, fake);
   assert.equal(result.schemaCreated, false);
@@ -633,7 +662,7 @@ test('the fingerprint questions leave out the app\'s own schema, only read, and 
   }
   const [name] = await readdir(path.join(dir, '.shipyard'));
   const snap = JSON.parse(await readFile(path.join(dir, '.shipyard', name), 'utf8'));
-  assert.deepEqual(Object.keys(snap.pre.everywhere).sort(), ['columnAcls', 'cron', 'defaultAcls', 'eventTriggers', 'extensions', 'functions', 'policies', 'publications', 'relations', 'roleMembers', 'roles', 'schemaAcls', 'triggers']);
+  assert.deepEqual(Object.keys(snap.pre.everywhere).sort(), ['columnAcls', 'cron', 'defaultAcls', 'eventTriggers', 'extensions', 'functions', 'policies', 'publications', 'relations', 'rewritten', 'roleMembers', 'roles', 'schemaAcls', 'triggers']);
   for (const v of Object.values(snap.pre.everywhere)) assert.deepEqual(Object.keys(v).sort(), ['count', 'hash']);
   assert.match(snap.pre.auth.otherSettingsHash, /^[0-9a-f]{64}$/);
   assert.ok(!JSON.stringify(snap).includes('smtp-secret-value-123'));

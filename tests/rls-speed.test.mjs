@@ -43,6 +43,17 @@ test('an advisor that does not answer is not a clean result', async () => {
   }
 });
 
+test('in a shared project only the app\'s own schema is listed, never another app\'s rules', async () => {
+  const rows = ['app_other', 'app_mine'].map((schemaname) => ({ schemaname, tablename: 't', policyname: 'p', cmd: 'SELECT', condition: 'auth.uid() = user_id' }));
+  const lints = ['app_other', 'app_mine'].map((schema) => ({ name: 'unindexed_foreign_keys', detail: 'x', metadata: { schema } }));
+  const fetch = async (url) => json(200, url.endsWith('/query') ? rows : { lints });
+  const r = await rlsSpeed({ ref: REF, schema: 'app_mine' }, { fetch, getSecret, sql: 'select 1' });
+  assert.deepEqual(r.policies.map((p) => p.schema), ['app_mine']);
+  assert.equal(r.advisor.length, 1);
+  const clean = await rlsSpeed({ ref: REF, schema: 'app_clean' }, { fetch, getSecret, sql: 'select 1' });
+  assert.equal(clean.ok, true);
+});
+
 test('clean project is ok', async () => {
   const fetch = async (url) => (url.endsWith('/database/query') ? json(200, []) : json(200, { lints: [] }));
   assert.equal((await rlsSpeed({ ref: REF }, { fetch, getSecret, sql: 'x' })).ok, true);
