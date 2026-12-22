@@ -9,9 +9,14 @@
 //    reads the value from stdin when it isn't a terminal. One environment per call
 //    here (older CLIs only accept one). `preview` needs a git branch, so it is skipped.
 //    Sensitive variables are not allowed in `development`.
-//  - `vercel env list`, `vercel deploy --prod --yes` (prints the deployment URL on stdout)
+//  - `vercel env list`, `vercel deploy --prod --yes`
 //  - `vercel project protection disable <name> --sso`  (exists in 64.x)
 //  - `vercel git connect --yes`
+// Checked again with the real 65.12.1 program against a stand-in for Vercel's API (Dec 2026):
+//  - `vercel deploy` prints "▲ Aliased   https://..." (no colon) for people. When it notices an AI agent (CLAUDECODE,
+//    AI_AGENT, ...: Shipyard's normal case) stdout is JSON instead, with deployment.url and deployment.productionUrl.
+//    Failures are then JSON on stdout too: { status: "error", message }.
+//  - `vercel api <path> --raw` prints the API's own JSON. A missing thing ends with code 1 and "(404)".
 import { run as realRun, npx } from './run.mjs';
 import { skillHint } from './agent.mjs';
 
@@ -42,11 +47,21 @@ async function vercel(args, { cwd, scope, input, run = realRun, timeoutMs = 300_
   });
 }
 
+/** The JSON object the CLI prints for AI agents, or null. */
+function jsonOf(text) {
+  try {
+    const v = JSON.parse(clean(text).trim());
+    return v && typeof v === 'object' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 const failure = (r, value) => ({
   ok: false,
   error: r.code === 127
     ? `Node.js tools (npx) were not found. Run ${skillHint('setup')} to check your tools.`
-    : tail(r.stderr || r.stdout, value) || `Vercel stopped with code ${r.code}.`,
+    : tail(jsonOf(r.stdout)?.message || r.stderr || r.stdout, value) || `Vercel stopped with code ${r.code}.`,
 });
 
 /** Who is logged in? -> { ok, user } (user is null when logged out). */
@@ -58,18 +73,34 @@ export async function whoami(opts = {}) {
   return user ? { ok: true, user } : { ok: false, user: null, error: 'Not logged in to Vercel.' };
 }
 
-/** Teams the user belongs to -> { ok, teams: [{ id, name }] } (best-effort table parse). */
-export async function teams(opts = {}) {
-  const r = await vercel(['teams', 'list'], { ...opts, timeoutMs: 120_000 });
-  if (r.code !== 0) return { ...failure(r), teams: [] };
-  const rows = [];
-  for (const raw of clean(r.stdout).split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('>') || /^(id|slug|name|team)\b/i.test(line) || /teams? found/i.test(line)) continue;
-    const m = /^(\S+)\s*(.*)$/.exec(line);
-    if (m) rows.push({ id: m[1], name: m[2].trim() || m[1] });
-  }
-  return { ok: true, teams: rows };
+/** Ask Vercel's API a read-only question -> { ok, data } or { ok: false, notFound, error }. */
+async function apiGet(endpoint, { cwd, scope, run } = {}) {
+  const r = await vercel(['api', endpoint, '--raw'], { cwd, scope, run, timeoutMs: 120_000 });
+  if (r.code !== 0) return { ...failure(r), notFound: /\(404\)/.test(clean(`${r.stderr}\n${r.stdout}`)) };
+  const data = jsonOf(r.stdout);
+  return data ? { ok: true, data } : { ok: false, notFound: false, error: 'Vercel sent back something unexpected.' };
+}
+
+/** Look a project up by name or id, without changing anything -> { ok, exists, id, name }. */
+export async function projectInfo({ cwd, project, scope, run } = {}) {
+  const r = await apiGet(`/v9/projects/${encodeURIComponent(project)}`, { cwd, scope, run });
+  if (r.notFound) return { ok: true, exists: false, id: null, name: null };
+  if (!r.ok) return { ok: false, exists: null, id: null, name: null, error: r.error };
+  if (typeof r.data.id !== 'string') return { ok: false, exists: null, id: null, name: null, error: 'Vercel sent back something unexpected.' };
+  return { ok: true, exists: true, id: r.data.id, name: String(r.data.name ?? project) };
+}
+
+/**
+ * The addresses that open this project's production site, as Vercel itself lists them -> { ok, hosts: [name] }.
+ * Left out: addresses that are not verified, that only forward somewhere else, or that show another branch.
+ */
+export async function projectDomains({ cwd, project, scope, run } = {}) {
+  const r = await apiGet(`/v9/projects/${encodeURIComponent(project)}/domains?limit=100`, { cwd, scope, run });
+  if (!r.ok || !Array.isArray(r.data.domains)) return { ok: false, hosts: [], error: r.error ?? 'Vercel sent back something unexpected.' };
+  const hosts = r.data.domains
+    .filter((d) => typeof d?.name === 'string' && d.verified !== false && !d.redirect && !d.gitBranch && !d.customEnvironmentId)
+    .map((d) => d.name.toLowerCase());
+  return { ok: true, hosts };
 }
 
 /** Link `cwd` to a project (creates it if it doesn't exist yet). */
@@ -79,13 +110,16 @@ export async function link({ cwd, project, scope, run } = {}) {
   return r.code === 0 ? { ok: true } : failure(r);
 }
 
+const SENSITIVE_REFUSED = /(?:unknown|unexpected|unrecognized|invalid)[^\n]*(?:option|flag|argument)[^\n]*sensitive|sensitive[^\n]*(?:not (?:supported|allowed|available)|unknown option)/i;
+
 /**
  * Add or overwrite one environment variable. The value goes in through stdin, so it
  * never appears in the process list or in our output.
  * target: 'production' | 'development' | an array of them (default both).
  * sensitive: 'auto' (default) hides production values in the Vercel dashboard for
- * everything except NEXT_PUBLIC_*; true/false forces it. If the CLI refuses the
- * flag we retry without it.
+ * everything except NEXT_PUBLIC_*; true/false forces it. Only when the CLI refuses the
+ * option itself do we retry without it (and say so in `readable`); any other failure is reported,
+ * so a network hiccup can never leave a key readable in the dashboard.
  */
 export async function envAdd({ cwd, name, value, target = ['production', 'development'], scope, sensitive = 'auto', run } = {}) {
   if (!name || typeof value !== 'string' || value === '') return { ok: false, error: 'envAdd needs a name and a value.' };
@@ -93,17 +127,19 @@ export async function envAdd({ cwd, name, value, target = ['production', 'develo
   const targets = (Array.isArray(target) ? target : [target]).filter((t) => t !== 'preview');
   const wantSensitive = sensitive === 'auto' ? !name.startsWith('NEXT_PUBLIC_') : Boolean(sensitive);
   const done = [];
+  let readable = false;
   for (const t of targets) {
     const base = ['env', 'add', name, t, '--force', '--yes'];
     const useFlag = t === 'development' ? ['--no-sensitive'] : [wantSensitive ? '--sensitive' : '--no-sensitive'];
     let r = await vercel([...base, ...useFlag], { cwd, scope, input: value, run });
-    if (r.code !== 0 && t !== 'development' && wantSensitive) {
+    if (r.code !== 0 && t !== 'development' && wantSensitive && SENSITIVE_REFUSED.test(clean(`${r.stderr}\n${r.stdout}`))) {
+      readable = true;
       r = await vercel([...base, '--no-sensitive'], { cwd, scope, input: value, run });
     }
     if (r.code !== 0) return { ...failure(r, value), done };
     done.push(t);
   }
-  return { ok: true, done };
+  return { ok: true, done, ...(readable ? { readable: true } : {}) };
 }
 
 /** Variable names set on the linked project -> { ok, names, envs: [{ name, targets }] }. */
@@ -124,16 +160,27 @@ const URL_RE = /https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}[^\s"')]*/g;
 
 /**
  * Deploy the linked project to production -> { ok, url, aliasUrl }.
- * url = the deployment's own address (stdout). aliasUrl = the short production
- * address if the CLI printed one.
+ * url = the deployment's own address. aliasUrl = the production address Vercel says it gave this deployment.
+ * `commit` is handed to the running app, so /api/health can say which version is online.
  */
-export async function deployProd({ cwd, scope, run } = {}) {
-  const r = await vercel(['deploy', '--prod', '--yes'], { cwd, scope, run, timeoutMs: 900_000 });
+export async function deployProd({ cwd, scope, run, commit } = {}) {
+  const args = ['deploy', '--prod', '--yes', ...(commit ? ['--env', `SHIPYARD_COMMIT=${commit}`] : [])];
+  const r = await vercel(args, { cwd, scope, run, timeoutMs: 900_000 });
   if (r.code !== 0) return { ...failure(r), url: null, aliasUrl: null };
-  const out = clean(r.stdout).match(URL_RE) ?? [];
-  const aliasLine = clean(r.stderr).split(/\r?\n/).find((l) => /\baliased:/i.test(l));
-  const aliasUrl = aliasLine?.match(URL_RE)?.[0] ?? null;
-  const url = out.at(-1) ?? aliasUrl;
+  const asUrl = (v) => (typeof v === 'string' ? clean(v).match(URL_RE)?.[0] ?? null : null);
+  const report = jsonOf(r.stdout);
+  let url;
+  let aliasUrl;
+  if (report) {
+    const d = report.deployment ?? report;
+    url = asUrl(d.url);
+    aliasUrl = asUrl(d.productionUrl);
+  } else {
+    url = clean(r.stdout).match(URL_RE)?.at(-1) ?? null;
+    const aliasLine = clean(r.stderr).split(/\r?\n/).find((l) => /^\W*aliased\b/i.test(l));
+    aliasUrl = asUrl(aliasLine);
+  }
+  url ??= aliasUrl;
   return url ? { ok: true, url, aliasUrl } : { ok: false, url: null, aliasUrl: null, error: 'Vercel finished but did not print the address.' };
 }
 

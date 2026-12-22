@@ -28,8 +28,12 @@ const ok = (stdout = '', stderr = '') => ({ code: 0, stdout, stderr });
 const bad = (stderr = 'boom') => ({ code: 1, stdout: '', stderr });
 
 /** Fake run(): answers git and `npx vercel` calls and records everything. */
-function makeRun({ git = {}, vercel = {}, remote = 'https://me:ghp_loginTokenValue@github.com/me/box.git' } = {}) {
+const json = (v) => ({ code: 0, stdout: JSON.stringify(v), stderr: '' });
+const notFound = { code: 1, stdout: '', stderr: 'Error: Project not found. (404)' };
+
+function makeRun({ projects = {}, domains = [], git = {}, vercel = {}, remote = 'https://me:ghp_loginTokenValue@github.com/me/box.git' } = {}) {
   const calls = [];
+  const known = { ...projects }; // name -> id; 'vercel link' adds a new one, like the real thing
   const fn = async (cmd, args, opts = {}) => {
     calls.push({ cmd, args, input: opts.input, cwd: opts.cwd });
     if (cmd === 'git') {
@@ -46,6 +50,17 @@ function makeRun({ git = {}, vercel = {}, remote = 'https://me:ghp_loginTokenVal
       const handler = vercel[key] ?? vercel[rest[0]];
       if (handler) return typeof handler === 'function' ? handler(rest, opts) : handler;
       if (rest[0] === 'whoami') return ok('bob\n');
+      if (rest[0] === 'link') {
+        const p = rest[3];
+        if (!Object.values(known).includes(p)) known[p] ??= `prj_${p}`;
+        return ok();
+      }
+      if (rest[0] === 'api') {
+        const m = /^\/v9\/projects\/([^/?]+)(\/domains)?/.exec(rest[1]);
+        if (m[2]) return json({ domains: domains.map((name) => ({ name, verified: true })) });
+        const hit = Object.entries(known).find(([name, id]) => name === m[1] || id === m[1]);
+        return hit ? json({ id: hit[1], name: hit[0] }) : notFound;
+      }
       return ok();
     }
     return ok();
@@ -82,7 +97,7 @@ const noSecrets = async () => new Map();
 test('happy path: links, sends settings by stdin, opens the site, connects git, records everything', async () => {
   const { slug, dir } = await makeApp();
   await updateAppConfig(dir, { env: [...(await readAppConfig(dir)).env, 'RESEND_API_KEY', 'OPENROUTER_API_KEY'] });
-  const r = makeRun();
+  const r = makeRun({ domains: [`${slug}.vercel.app`] });
   const result = await V.provisionVercel({ appDir: dir }, { run: r.fn, readSecrets: async () => new Map([['RESEND_API_KEY', RESEND]]) });
 
   assert.equal(result.ok, true);
@@ -94,7 +109,7 @@ test('happy path: links, sends settings by stdin, opens the site, connects git, 
 
   const calls = r.vercelCalls();
   const first = calls.map((c) => c.rest[0]);
-  assert.deepEqual(first.slice(0, 2), ['whoami', 'link']);
+  assert.deepEqual(first.slice(0, 3), ['whoami', 'api', 'link']);
   const link = calls.find((c) => c.rest[0] === 'link');
   assert.deepEqual(link.rest.slice(0, 5), ['link', '--yes', '--project', slug, '--scope']);
   assert.equal(link.cwd, dir);
@@ -126,6 +141,7 @@ test('happy path: links, sends settings by stdin, opens the site, connects git, 
   // Saved.
   const cfg = await readAppConfig(dir);
   assert.equal(cfg.vercelProject, slug);
+  assert.equal(cfg.vercelProjectId, `prj_${slug}`);
   assert.equal(cfg.siteUrl, `https://${slug}.vercel.app`);
   const app = (await loadProfile()).apps.find((a) => a.slug === slug);
   assert.equal(app.vercelProject, slug);
@@ -138,7 +154,7 @@ test('it keeps the real address after a deploy and does not downgrade a live app
   await updateAppConfig(dir, { url: `https://${slug}-real.vercel.app` });
   const { upsertApp } = await import('../scripts/lib/profile.mjs');
   await upsertApp({ slug, status: 'live' });
-  const r = makeRun();
+  const r = makeRun({ domains: [`${slug}.vercel.app`, `${slug}-real.vercel.app`] });
   const result = await V.provisionVercel({ appDir: dir }, { run: r.fn, readSecrets: noSecrets });
   assert.equal(result.siteUrl, `https://${slug}-real.vercel.app`);
   assert.equal((await loadProfile()).apps.find((a) => a.slug === slug).status, 'live');
@@ -363,17 +379,57 @@ test('an app with its own Supabase project does not get a schema setting', async
   assert.ok(!result.envSet.includes('NEXT_PUBLIC_SUPABASE_SCHEMA'));
 });
 
-test('fixGitignore swaps the bare .env* line that vercel link adds for .env*.local', async () => {
-  const { fixGitignore } = await import('../scripts/provision/vercel-core.mjs');
-  const d = await mkdtemp(path.join(os.tmpdir(), 'gi-'));
-  try {
-    await writeFile(path.join(d, '.gitignore'), 'node_modules\n.env*.local\n.vercel\n.env*\n');
-    assert.equal(await fixGitignore(d), true);
-    assert.equal(await readFile(path.join(d, '.gitignore'), 'utf8'), 'node_modules\n.env*.local\n.vercel\n');
-    assert.equal(await fixGitignore(d), false);
-    await writeFile(path.join(d, '.gitignore'), '.env*\n!.env.example\n');
-    assert.equal(await fixGitignore(d), false);
-  } finally {
-    await rm(d, { recursive: true, force: true });
-  }
+test('linking leaves the template\'s own .gitignore exactly as it was, so the first deploy is not refused', async () => {
+  const { dir } = await makeApp();
+  const file = path.join(dir, '.gitignore');
+  const before = await readFile(file, 'utf8');
+  const link = async () => { await writeFile(file, `${before}\n.env*\n`); return ok(); };
+  await V.provisionVercel({ appDir: dir }, { run: makeRun({ vercel: { link } }).fn, readSecrets: noSecrets });
+  assert.equal(await readFile(file, 'utf8'), before);
+  // An app that did not ignore .vercel yet keeps that one line.
+  await writeFile(file, 'node_modules\n');
+  const r = await V.linkFolder({ link: async () => { await writeFile(file, 'node_modules\n.vercel\n.env*\n'); return { ok: true }; } }, { cwd: dir, project: 'x' });
+  assert.equal(r.ok, true);
+  assert.equal(await readFile(file, 'utf8'), 'node_modules\n.vercel\n');
+});
+
+test('a Vercel project with the same name that this app did not make is never taken over', async () => {
+  const { slug, dir } = await makeApp();
+  const r = makeRun({ projects: { [slug]: 'prj_OLDAPP' } });
+  await assert.rejects(() => V.provisionVercel({ appDir: dir }, { run: r.fn, readSecrets: noSecrets }), (e) => e.data.reason === 'vercel-name-taken' && /--use-existing/.test(e.message));
+  assert.ok(!r.vercelCalls().some((c) => ['link', 'env', 'project', 'git'].includes(c.rest[0])), 'nothing was changed');
+
+  const other = await V.provisionVercel({ appDir: dir, project: `${slug}-two` }, { run: r.fn, readSecrets: noSecrets });
+  assert.equal(other.project, `${slug}-two`);
+  assert.equal((await readAppConfig(dir)).vercelProject, `${slug}-two`);
+  await V.provisionVercel({ appDir: dir }, { run: r.fn, readSecrets: noSecrets }); // recorded now: a second run is fine
+  await assert.rejects(() => V.provisionVercel({ appDir: dir, project: 'third' }, { run: r.fn, readSecrets: noSecrets }), /already has the Vercel project/);
+
+  const second = await makeApp();
+  const yes = await V.provisionVercel({ appDir: second.dir, useExisting: true }, { run: makeRun({ projects: { [second.slug]: 'prj_X' } }).fn, readSecrets: noSecrets });
+  assert.equal(yes.ok, true);
+});
+
+test('a run that stopped after making the project can be repeated', async () => {
+  const { dir } = await makeApp();
+  const r = makeRun({ vercel: { 'env add': bad('Error: try later') } });
+  await assert.rejects(() => V.provisionVercel({ appDir: dir }, { run: r.fn, readSecrets: noSecrets }), /did not accept/);
+  await assert.rejects(() => V.provisionVercel({ appDir: dir }, { run: r.fn, readSecrets: noSecrets }), /did not accept/);
+});
+
+test('no address is guessed for a new project', async () => {
+  const { dir } = await makeApp();
+  const r = makeRun();
+  const result = await V.provisionVercel({ appDir: dir }, { run: r.fn, readSecrets: noSecrets });
+  assert.equal(result.siteUrl, null);
+  assert.ok(!r.vercelCalls().some((c) => c.rest[2] === 'NEXT_PUBLIC_SITE_URL'));
+  assert.equal((await readAppConfig(dir)).siteUrl ?? null, null);
+});
+
+test('settings copied from another app are noticed before anything is sent', async () => {
+  const { dir } = await makeApp();
+  await updateAppConfig(dir, { supabaseRef: 'zzzzzzzzzzzzzzzzzzzz' });
+  const r = makeRun();
+  await assert.rejects(() => V.provisionVercel({ appDir: dir }, { run: r.fn, readSecrets: noSecrets }), (e) => e.data.reason === 'wrong-project');
+  assert.equal(r.vercelCalls().length, 0);
 });

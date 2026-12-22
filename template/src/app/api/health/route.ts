@@ -1,16 +1,19 @@
 import { NextResponse } from "next/server";
 import { createSupabaseAdmin } from "@/lib/admin";
+import { SITE_SLUG } from "@/lib/constants";
 
 // Public uptime probe. 200 when the database answers a one-row read within 5 seconds, 503 otherwise.
-// The body is only ok / not ok and how long it took. No row is returned.
+// The body is only ok / not ok, how long it took, which app this is and which version is online. No row is returned.
+// Shipyard uses "app" to be sure an address really shows this app, and "commit" to be sure the newest version is online.
 // Supabase's /auth/v1/health keeps answering 200 while the database is stuck, so it cannot be the probe.
 export const dynamic = "force-dynamic";
 
 const DB_TIMEOUT_MS = 5000;
+const WHO = { app: SITE_SLUG, commit: process.env.VERCEL_GIT_COMMIT_SHA || process.env.SHIPYARD_COMMIT || null };
 const NO_STORE = { "Cache-Control": "no-store" };
 
 function fail(db: "unconfigured" | "error" | "timeout", ms: number) {
-  return NextResponse.json({ ok: false, db, ms }, { status: 503, headers: NO_STORE });
+  return NextResponse.json({ ok: false, db, ms, ...WHO }, { status: 503, headers: NO_STORE });
 }
 
 export async function GET() {
@@ -34,7 +37,7 @@ export async function GET() {
     const ms = Date.now() - started;
     if (raced.kind === "timeout") return fail("timeout", ms);
     if (raced.result.error) return fail("error", ms);
-    return NextResponse.json({ ok: true, ms }, { headers: NO_STORE });
+    return NextResponse.json({ ok: true, ms, ...WHO }, { headers: NO_STORE });
   } catch {
     return fail("timeout", Date.now() - started);
   }

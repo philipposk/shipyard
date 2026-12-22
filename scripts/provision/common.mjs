@@ -1,5 +1,5 @@
 // Small helpers shared by scaffold, provision-supabase, provision-vercel and deploy.
-import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
+import { readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import * as log from '../lib/log.mjs';
 import { parseArgs, UsageError } from '../lib/log.mjs';
 import { skillHint } from '../lib/agent.mjs';
+import { replaceFile } from '../lib/replace-file.mjs';
 import { readAppBrand, withBrand } from '../lib/brand.mjs';
 
 /** Each app folder carries this file. It holds no secrets and is committed with the app. */
@@ -51,7 +52,7 @@ export async function atomicWrite(file, text, mode = 0o644) {
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     await writeFile(tmp, text, { mode });
-    await rename(tmp, file);
+    await replaceFile(tmp, file);
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;
@@ -153,6 +154,19 @@ export const isLocalOrigin = (url) => {
     return false;
   }
 };
+
+/**
+ * Stop when .env.local belongs to a different Supabase project than the one recorded for this app (for example
+ * a settings file copied over from another app). `value` is NEXT_PUBLIC_SUPABASE_URL.
+ */
+export function assertEnvMatchesProject(config, value) {
+  const m = /^https:\/\/([a-z0-9]{20})\.supabase\.co\/?$/.exec(String(value ?? '').trim());
+  if (!m || !config.supabaseRef || m[1] === config.supabaseRef) return;
+  throw new ProvisionError(
+    `The settings in .env.local are for the Supabase project ${m[1]}, but this app uses ${config.supabaseRef}. The file was probably copied from another app. Nothing was changed. Run provision-supabase.mjs on this folder to write the right settings.`,
+    { reason: 'wrong-project' },
+  );
+}
 
 /** Run git and return { code, out }. `run` is injectable for tests. */
 export async function git(run, cwd, args) {

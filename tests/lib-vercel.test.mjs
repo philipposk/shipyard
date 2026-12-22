@@ -34,12 +34,6 @@ test('whoami reports logged-out', async () => {
   assert.match(out.error, /credentials/);
 });
 
-test('teams parses the table and skips headers', async () => {
-  const stdout = '> 2 teams found\n  id          Team name\n  my-team     My Team\n  other       Other Co\n';
-  const out = await V.teams({ run: fakeRun([ok(stdout)]).fn });
-  assert.deepEqual(out.teams, [{ id: 'my-team', name: 'My Team' }, { id: 'other', name: 'Other Co' }]);
-});
-
 test('link passes project, --yes, scope and cwd', async () => {
   const r = fakeRun();
   const out = await V.link({ cwd: '/app', project: 'todo', scope: 'my-team', run: r.fn });
