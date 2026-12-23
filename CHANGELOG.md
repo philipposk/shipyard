@@ -4,6 +4,13 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+- Deploy only uses addresses Vercel confirms, checks that the address really shows your app, and never takes over another project with the same name. Two apps in one shared Supabase project can no longer end up in the same place.
+- Verify now proves privacy on the live database, opens every API route signed out, looks for keys in the browser files, signs in through the real form and checks that the live site runs this commit. A check that could not run counts as not tested, never as safe. Deliberate exceptions go in the app's `.shipyard-verify.json` with a reason.
+- Key guard: everyday work passes (`grep -rn x src/`, `cp .env.example .env.local`, a commit message that names `.env.local`, `node --env-file=.env.local`, `vercel env pull .env.local`, `source .env.local && npm run x`), because searches are judged by the files really in the folder. More accidents are caught (`find -exec cat`, `bash -c env`, `sudo env`, `docker compose config`, `echo $OPENAI_API_KEY`, `~/.npmrc`, `~/.aws/credentials`, `.dev.vars`). A refusal names the command that works.
+- `env-set.mjs --list` shows which names an app's `.env.local` holds, never the values.
+- Keys written in a subfolder are kept out of git too, and you are told when git already holds the file.
+- New Google Gemini keys (`AQ.`) are accepted. A key with limited permissions is no longer called wrong.
+- Two scripts saving at the same moment no longer undo each other. A VAT number stays text. A damaged settings file is reported and kept. A stuck program is stopped together with what it started.
 - `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.
 
 ## What changed in 0.11.0

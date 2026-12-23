@@ -3,6 +3,7 @@ import { domainToASCII } from 'node:url';
 import * as realVercel from '../lib/vercel.mjs';
 import { run as realRun } from '../lib/run.mjs';
 import * as realProfile from '../lib/profile.mjs';
+import { changeProfile } from '../lib/profile.mjs';
 import * as log from '../lib/log.mjs';
 import { ProvisionError, readAppConfig, updateAppConfig } from '../provision/common.mjs';
 import { setAuthUrlsForApp } from '../provision/supabase-core.mjs';
@@ -236,9 +237,9 @@ export async function launchDomain(opts, deps = {}) {
   log.ok('NEXT_PUBLIC_SITE_URL updated on Vercel (production).');
   await updateAppConfig(appDir, { url, siteUrl: url });
   await recordLaunch(appDir, { domain: { name: host, url, www: wantWww ? www : null, verifiedAt: (deps.now ? deps.now() : new Date()).toISOString() } }, { profile: profileApi });
-  const saved = await profileApi.loadProfile();
-  saved.domain = { ...(saved.domain ?? {}), choice: 'own', name: host };
-  await profileApi.saveProfile(saved);
+  await changeProfile(profileApi, (p) => {
+    p.domain = { ...(p.domain ?? {}), choice: 'own', name: host };
+  });
   await profileApi.upsertApp({ slug: config.slug, url });
 
   log.step(5, total, 'Telling Supabase the new address (so sign-in and email links work)');

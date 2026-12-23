@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainModule } from './lib/paths.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 1500;
@@ -78,8 +79,7 @@ export async function checkForUpdate({ env = process.env, now = Date.now(), root
   } catch { return ''; }
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const line = await checkForUpdate();
   // systemMessage is shown to the person; Claude Code ignores unknown or empty output.
   if (line) process.stdout.write(JSON.stringify({ systemMessage: line }) + '\n');

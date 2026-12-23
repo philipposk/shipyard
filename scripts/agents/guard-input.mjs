@@ -24,7 +24,6 @@ const ONE_SHOT_FLAGS = new Set(['--version', '-v', '-V', '-version', '-Version',
 const PROGRAM_PREFIXES = new Set(['sudo', 'command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'env', '!']);
 const PATH_KEY = /^(path|paths|file|files|file_?path|file_?paths|filepath|filepaths|target_?file|target_?directory|directory|dir|dir_?path|absolute_?path)$/i;
 const CANARY = /\.env\.shipyard-guard-check-([0-9a-f]{16})(?![0-9a-f])/;
-const GREP_TIP = ' For a recursive search use the Grep tool, or add ';
 
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const nonEmpty = (x) => typeof x === 'string' && x !== '';
@@ -343,12 +342,6 @@ export function extraRoots(env = process.env) {
 
 // ---------- messages ----------
 
-/** The deny reason, worded for the agent that will show it. */
-export function agentReason(reason, entry) {
-  const r = String(reason ?? REASON);
-  return entry === 'claude-hook' ? r : r.replace(GREP_TIP, ' For a recursive search add ');
-}
-
 /** The code a guard-check deny carries: proof that this hook, not the agent, refused the canary file. */
 export function guardCode(nonce, kind) {
   return createHash('sha256').update(`${nonce}:${kind}`).digest('hex').slice(0, 8);
@@ -382,7 +375,7 @@ export function looksLikeCursor(input) {
 export function decide(input, env = process.env, entry = 'claude-hook') {
   try {
     const { calls, deny } = normalizeInput(input, env);
-    if (deny) return { deny: true, reason: agentReason(deny, entry) };
+    if (deny) return { deny: true, reason: deny };
     for (const c of calls) {
       let r = evaluate(c, env);
       if (r.deny && c.tool_name === 'Bash') {
@@ -393,7 +386,7 @@ export function decide(input, env = process.env, entry = 'claude-hook') {
           }
         }
       }
-      if (r.deny) return { deny: true, reason: guardCheckCode([c, ...calls], agentReason(r.reason, entry)) };
+      if (r.deny) return { deny: true, reason: guardCheckCode([c, ...calls], r.reason) };
     }
   } catch {
     // Fail open on the guard's own errors.

@@ -5,6 +5,7 @@ import * as supabaseApi from '../lib/supabase-api.mjs';
 import { getSecret as realGetSecret } from '../lib/secrets.mjs';
 import { run as realRun } from '../lib/run.mjs';
 import * as realProfile from '../lib/profile.mjs';
+import { changeProfile } from '../lib/profile.mjs';
 import * as log from '../lib/log.mjs';
 import { ProvisionError, readAppConfig, originOf, isLocalOrigin } from '../provision/common.mjs';
 import { updateEnvFile, readEnvText } from '../provision/envfile.mjs';
@@ -314,9 +315,9 @@ export async function launchEmail(opts, deps = {}) {
   log.ok('RESEND_API_KEY and RESEND_FROM are set on Vercel.');
 
   await recordLaunch(appDir, { email: { sendingDomain: sending, from: fromHeader, verified: true, verifiedAt: new Date().toISOString(), smtp: !sharedProject, region: region ?? null } }, { profile: profileApi });
-  const saved = await profileApi.loadProfile();
-  saved.accounts = { ...(saved.accounts ?? {}), resend: { ...(saved.accounts?.resend ?? {}), ok: true, domain: sending } };
-  await profileApi.saveProfile(saved);
+  await changeProfile(profileApi, (p) => {
+    p.accounts = { ...(p.accounts ?? {}), resend: { ...(p.accounts?.resend ?? {}), ok: true, domain: sending } };
+  });
 
   // ---- optional: turn on verified sign-ups
   if (opts.switchToVerified) {

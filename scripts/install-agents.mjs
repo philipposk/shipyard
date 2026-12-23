@@ -82,7 +82,14 @@ function parseAgents(value) {
 const listAgents = (agents) => agents.map((a) => AGENT_NAMES[a]).join(' and ');
 const recordAgents = (record) => Object.keys(record?.agents ?? {}).filter((a) => AGENT_NAMES[a]);
 
-function writeAtomic(file, text) {
+function writeAtomic(target, text) {
+  // Dotfiles users keep this file elsewhere and link to it: write the real one, keep the link.
+  let file = target;
+  try {
+    file = realpathSync(target);
+  } catch {
+    // not there yet
+  }
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, text);
@@ -436,10 +443,11 @@ export function runCheck({ root, env = process.env, platform = process.platform 
   const loc = core.locations(env);
   const problems = [];
   const notes = [];
+  let guardOff = false;
   const record = core.readInstallRecord(loc.installFile);
   if (!record) {
     problems.push(`Shipyard is not installed for Codex or Cursor yet (no ${show(loc.installFile)}). Run: node "${root}/scripts/install-agents.mjs"`);
-    return { problems, notes };
+    return { problems, notes, guardOff };
   }
   const version = readVersion(root);
   if (record.root !== root) {
@@ -529,18 +537,19 @@ export function runCheck({ root, env = process.env, platform = process.platform 
     if (trust === 'yes') {
       notes.push('Codex has a trust record for the Shipyard hook. If the hook changes, Codex asks again. The guard check in a session proves the guard is on.');
     } else {
+      guardOff = true;
       notes.push('Codex has not been told to trust the Shipyard hook yet, so the key guard is off in Codex until then. Start Codex, choose "Trust all and continue" when it says "Hooks need review" (or type /hooks and trust guard-codex.mjs). The guard check in a session proves it is on.');
     }
   }
-  return { problems, notes };
+  return { problems, notes, guardOff };
 }
 
 function check(env) {
   const root = thisRoot();
-  const { problems, notes } = runCheck({ root, env });
+  const { problems, notes, guardOff } = runCheck({ root, env });
   for (const p of problems) say(`✗ ${p}`);
   for (const n of notes) say(`! ${n}`);
-  if (!problems.length) say('✓ No problems found.');
+  if (!problems.length) say(guardOff ? '! Installed, but the key guard is OFF in Codex until you trust it (see above).' : '✓ No problems found.');
   return problems.length ? 1 : 0;
 }
 
@@ -624,7 +633,10 @@ async function uninstall(opts, env) {
   applyChanges(plan.changes, { backup: false });
   if (plan.left.length) say(`Done. Shipyard stays installed for ${listAgents(plan.left)}.`);
   else say('Done. Reload Cursor and start a new Codex session so they forget the old skills.');
-  if (!plan.left.length) say(`You can now delete ${show(root)}`);
+  if (!plan.left.length) {
+    say(`You can now delete ${show(root)}`);
+    say(`Your keys, settings and backups are still in ${show(core.locations(env).shipyardHome)}. Delete that folder too if you do not want them any more: this cannot be undone.`);
+  }
   return 0;
 }
 
@@ -677,6 +689,10 @@ async function update(opts, env) {
   const child = spawnSync(process.execPath, [path.join(root, 'scripts', 'install-agents.mjs'), '--refresh', '--yes'], { stdio: 'inherit', env });
   const newVersion = readVersion(root);
   say('');
+  if (child.status !== 0) {
+    say(`The new version (${newVersion}) is downloaded, but setting it up for your agents did not finish. See the message above, then run --update again.`);
+    return child.status ?? 1;
+  }
   say(oldVersion === newVersion ? `Shipyard is up to date (${newVersion}).` : `Updated Shipyard from ${oldVersion} to ${newVersion}.`);
   if (record.agents?.codex) {
     say(codexEntryText(codexFile) === before ? 'Codex hook unchanged, nothing to trust.' : 'Codex hook changed: open /hooks in Codex and trust it again.');

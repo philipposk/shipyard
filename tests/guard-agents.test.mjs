@@ -9,7 +9,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, REASON } from '../scripts/guard-secrets.mjs';
 import {
-  agentReason,
   decide,
   extraRoots,
   guardCheckCode,
@@ -148,8 +147,7 @@ test('array and wrapped commands are unwrapped before checking', () => {
   assert.equal(denied({ tool_name: 'shell', tool_input: { command: ['bash', '-lc', trusted] }, cwd: '/w' }), false);
   assert.equal(denied(codexBash(`bash -lc '${trusted}'`)), false);
   assert.equal(denied(codexBash(`zsh -c "bash -lc '${trusted.replaceAll('"', '\\"')}'"`)), false);
-  // The wrapped form alone (no unwrapping) would be denied: that is why it is unwrapped.
-  assert.equal(evaluate({ tool_name: 'Bash', tool_input: { command: `bash -lc '${trusted}'` }, cwd: '/w' }).deny, true);
+  assert.equal(evaluate({ tool_name: 'Bash', tool_input: { command: `bash -lc '${trusted}'` }, cwd: '/w' }).deny, false);
 });
 
 test('words with spaces survive joining an argument list', () => {
@@ -290,17 +288,6 @@ test('extra roots: at most 8, and a broken record is ignored', () => {
 });
 
 // ---------- 11. messages ----------
-
-test('agentReason drops the Grep tool tip outside Claude Code', () => {
-  const r = evaluate({ tool_name: 'Bash', tool_input: { command: 'grep -rn KEY .' }, cwd: '/w' }).reason;
-  assert.equal(agentReason(r, 'claude-hook'), r);
-  for (const entry of ['codex', 'cursor']) {
-    const a = agentReason(r, entry);
-    assert.ok(!a.includes('Grep tool'), a);
-    assert.ok(a.includes(" For a recursive search add --exclude='.env*'"), a);
-  }
-  assert.equal(decide(codexBash('grep -rn KEY .'), ENV, 'codex').reason, agentReason(r, 'codex'));
-});
 
 test('guard check code: shell for shell commands, read for everything else', () => {
   const nonce = '0123456789abcdef';

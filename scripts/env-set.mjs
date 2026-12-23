@@ -4,16 +4,19 @@
 // private (mode 600), other lines stay as they were, and git is told to ignore the file.
 // No questions, no confirmation: saving a key where the app reads it should be invisible.
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { updateEnvFile } from './provision/envfile.mjs';
 import { isProjectEnvName, ensureIgnored } from './lib/env-write.mjs';
+import { parseEnv } from './lib/secrets.mjs';
 import { isMainModule } from './lib/paths.mjs';
 import { ok, warn, json, parseArgs, setQuiet, UsageError } from './lib/log.mjs';
 
 const HELP = `Usage: env-set.mjs <KEY> [--file .env.local] [--json]
+       env-set.mjs --list [--file .env.local] [--json]
 
 Writes KEY=value into the app's .env file (default .env.local here). The value is read
 from stdin only. Never put it on the command line. An existing KEY is replaced.
+--list shows which names are in the file and whether each has a value, never the value.
 Makes sure git ignores the file. For Shipyard's own keys use secrets-set.mjs.
 Exit code: 0 = ok, 1 = could not write, 2 = bad usage.
 `;
@@ -24,14 +27,19 @@ async function readStdin() {
   return Buffer.concat(chunks).toString('utf8').trim();
 }
 
-/** Is this file tracked by git already? (Ignoring it then does not help.) Best effort. */
-function tracked(file) {
+/** Which names are in the file, and whether each has a value. Never the values. */
+async function list(file, asJson) {
+  let text;
   try {
-    execFileSync('git', ['ls-files', '--error-unmatch', path.basename(file)], { cwd: path.dirname(file), stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
+    text = await readFile(path.resolve(file), 'utf8');
+  } catch (err) {
+    process.stderr.write(err.code === 'ENOENT' ? `There is no ${path.basename(file)} here.\n` : `Could not open ${path.basename(file)} (${err.code}).\n`);
+    return 1;
   }
+  const keys = [...parseEnv(text)].map(([name, value]) => ({ name, set: value !== '' }));
+  if (asJson) json({ ok: true, path: path.resolve(file), keys });
+  else for (const k of keys) process.stdout.write(`${k.name}${k.set ? '' : '  (empty)'}\n`);
+  return 0;
 }
 
 /** Save one key. Returns { file, name, ignored, addedIgnore, tracked }. */
@@ -42,13 +50,13 @@ export async function setEnvKey(name, value, file = '.env.local') {
   }
   const ig = ensureIgnored(abs);
   await updateEnvFile(abs, { [name]: value });
-  return { file: abs, name, ignored: ig.repo, addedIgnore: ig.added, tracked: ig.repo && tracked(abs) };
+  return { file: abs, name, ignored: ig.repo, addedIgnore: ig.added, tracked: ig.tracked };
 }
 
 async function main(argv) {
   let args;
   try {
-    args = parseArgs(argv, { boolean: ['json', 'help'], string: ['file'], alias: { h: 'help' } });
+    args = parseArgs(argv, { boolean: ['json', 'help', 'list'], string: ['file'], alias: { h: 'help' } });
   } catch (err) {
     if (err instanceof UsageError) {
       process.stderr.write(`${err.message}\n`);
@@ -60,8 +68,9 @@ async function main(argv) {
     process.stdout.write(HELP);
     return 0;
   }
+  if (args.list && args._.length === 0) return list(args.file || '.env.local', args.json);
   const name = args._[0];
-  if (!name || args._.length > 1) {
+  if (args.list || !name || args._.length > 1) {
     process.stderr.write(HELP);
     return 2;
   }

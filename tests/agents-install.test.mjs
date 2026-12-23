@@ -322,7 +322,8 @@ test('--check passes after an install, and fails on a missing hook or a moved Sh
     assert.equal(run(sb, ['--agent', 'both', '--yes'], { root }).code, 0);
     const ok = run(sb, ['--check'], { root });
     assert.equal(ok.code, 0, ok.out);
-    assert.match(ok.out, /No problems found/);
+    assert.match(ok.out, /Installed, but the key guard is OFF in Codex/);
+    assert.doesNotMatch(ok.out, /No problems found/);
     assert.match(ok.out, /\/hooks/);
 
     // A hand edit in the skills is reported.
@@ -436,7 +437,7 @@ test('a Windows-style checkout (CRLF line ends) installs the same pack', () => {
     assert.equal(r.code, 0, r.out);
     for (const s of SKILLS) assert.ok(!readFileSync(path.join(sb.skills, `shipyard-${s}`, 'SKILL.md'), 'utf8').includes('\r'), `${s} has no CR`);
     assert.ok(existsSync(path.join(sb.skills, 'shipyard-design', 'references', 'polish.md')));
-    assert.ok(run(sb, ['--check'], { root: crlf }).out.includes('No problems found'));
+    assert.ok(run(sb, ['--check'], { root: crlf }).out.includes('Installed, but the key guard is OFF in Codex'));
     assert.ok(lf);
   } finally {
     sb.cleanup();

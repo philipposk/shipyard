@@ -1,9 +1,9 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, copyFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, copyFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { evaluate, REASON, splitCommand, isSensitiveName, mentionsSecretFile } from '../scripts/guard-secrets.mjs';
 
@@ -93,8 +93,6 @@ const BASH_DENY = [
   'cat < .env.local',
   'echo hi > ~/.shipyard/secrets.env',
   'cp .env.local /tmp/x',
-  'source .env.local',
-  '. ./.env.local',
   'export $(grep -v "^#" .env.local | xargs)',
   'echo $(cat .env.local)',
   'echo `cat .env.local`',
@@ -121,11 +119,9 @@ const BASH_DENY = [
   'FOO=1 printenv',
   'npx vercel env pull -',
   'npx --yes vercel@latest env pull --yes /dev/stdout',
-  'vercel env pull .env.local',
   'node ./scripts/other.mjs && cat .env.local',
   'node /somewhere/else/scripts/guard-secrets.mjs .env.local',
   `node "${ROOT}/scripts/../../evil.mjs" .env.local`,
-  `node "${ROOT}/scripts/x.mjs" .env.local > out.txt`,
   `node "${ROOT}/scripts/x.mjs" && cat .env.local`,
   `node --require ./evil.js "${ROOT}/scripts/x.mjs" .env.local`,
   'git add .env.local',
@@ -228,7 +224,6 @@ const MCP_DENY = [
   [DC('read_file'), { path: '/work/My Docs/app/.env' }],
   [DC('read_file'), { path: 'file:///work/app/.env.production' }],
   [DC('read_multiple_files'), { paths: ['/work/app/README.md', '/work/app/.env.local'] }],
-  [DC('write_file'), { path: '/work/app/.env.local', content: 'KEY=1' }],
   [DC('edit_block'), { file_path: '/work/app/.env', old_string: 'a', new_string: 'b' }],
   [DC('start_process'), { command: 'cat .env.local', timeout_ms: 5000 }],
   [DC('start_process'), { command: 'cat ~/.shipyard/secrets.env' }],
@@ -327,8 +322,8 @@ test('hook process: an MCP tool reading README.md prints nothing', () => {
 // ---------- helpers ----------
 
 test('isSensitiveName', () => {
-  for (const n of ['.env', '.env.local', '.env.production', '.env.test.local', 'secrets.env', 'SECRETS.ENV']) assert.equal(isSensitiveName(n), true, n);
-  for (const n of ['.env.example', '.env.sample', '.env.template', '.envrc', 'env.ts', 'page.tsx', 'secrets.md']) assert.equal(isSensitiveName(n), false, n);
+  for (const n of ['.env', '.env.local', '.env.production', '.env.test.local', 'secrets.env', 'SECRETS.ENV', '.envrc', '.dev.vars', '.dev.vars.production']) assert.equal(isSensitiveName(n), true, n);
+  for (const n of ['.env.example', '.env.sample', '.env.template', 'env.ts', 'page.tsx', 'secrets.md']) assert.equal(isSensitiveName(n), false, n);
 });
 
 test('mentionsSecretFile ignores look-alikes', () => {
@@ -464,6 +459,12 @@ for (const cmd of WILDCARD_ALLOW) {
   });
 }
 
+// A folder that really holds a keys file: searches are judged by what they would come across.
+const REAL_APP = mkdtempSync(path.join(os.tmpdir(), 'guard-real-'));
+mkdirSync(path.join(REAL_APP, 'src'));
+for (const f of ['.env.local', 'src/.env']) writeFileSync(path.join(REAL_APP, f), 'KEY=fake\n');
+after(() => rmSync(REAL_APP, { recursive: true, force: true }));
+
 const SEARCH_DENY = [
   'grep -rn SUPABASE_SERVICE_ROLE_KEY .',
   'grep -r KEY',
@@ -488,7 +489,7 @@ const SEARCH_DENY = [
 ];
 for (const cmd of SEARCH_DENY) {
   test(`deny recursive search: ${cmd}`, () => {
-    const r = evaluate(bashIn(cmd, APP), ENV);
+    const r = evaluate(bashIn(cmd, REAL_APP), ENV);
     assert.equal(r.deny, true, cmd);
     assert.ok(r.reason.startsWith(REASON));
   });
@@ -556,7 +557,7 @@ test('hook process: the cwd field in the input is read', () => {
 });
 
 test('hook process: recursive-search denial tells the agent what to do instead', () => {
-  const r = runHook(JSON.stringify({ tool_name: 'Bash', cwd: APP, tool_input: { command: 'grep -rn KEY .' } }));
+  const r = runHook(JSON.stringify({ tool_name: 'Bash', cwd: REAL_APP, tool_input: { command: 'grep -rn KEY .' } }));
   const reason = JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason;
   assert.ok(reason.startsWith(REASON));
   assert.match(reason, /--exclude/);

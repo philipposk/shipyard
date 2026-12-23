@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { runCli, isMain, ProvisionError, resolveAppDir, readAppConfig, writeAppConfig, atomicWrite } from './provision/common.mjs';
 import * as log from './lib/log.mjs';
 import { run } from './lib/run.mjs';
-import { loadProfile, saveProfile, getApp, upsertApp } from './lib/profile.mjs';
+import { loadProfile, updateProfile, getApp, upsertApp } from './lib/profile.mjs';
 import { loadPreset, listPresetIds, saveCustomLook, LookError } from './design/presets.mjs';
 import { validateTokens, autoFix } from './design/validate.mjs';
 import { normalizeTokens, isObject, summarize, withDefaults } from './design/tokens.mjs';
@@ -172,9 +172,9 @@ export async function applyDesign({
   if (await getApp(config.slug)) await upsertApp({ slug: config.slug, layout: tokens.layout.nav, design: { ...design, swatches } });
   if (setDefault) {
     if (origin === 'file') await saveCustomLook(tokens);
-    const fresh = await loadProfile();
-    fresh.defaults = { ...(fresh.defaults ?? {}), design: tokens.id };
-    await saveProfile(fresh);
+    await updateProfile((p) => {
+      p.defaults = { ...(p.defaults ?? {}), design: tokens.id };
+    });
     summary.defaultSaved = true;
   }
 

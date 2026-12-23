@@ -37,7 +37,7 @@ git -C "$HOME/.local/share/shipyard" pull --ff-only && node "$HOME/.local/share/
 
 On Windows PowerShell use `$env:USERPROFILE` in place of `$HOME`, and run the two commands one after the other. The installer prints every file it created or changed. If it stops with a message, read the message: it says what to do in plain words.
 
-**A2. Check** with `node "$HOME/.local/share/shipyard/scripts/install-agents.mjs" --check`. It should print "No problems found". The notes it prints under "!" are fine.
+**A2. Check** with `node "$HOME/.local/share/shipyard/scripts/install-agents.mjs" --check`. Right after installing it ends with "Installed, but the key guard is OFF in Codex until you trust it": step A3 fixes that. With Cursor only it ends with "No problems found". The notes under "!" are for reading.
 
 **A3. The one thing only the user can do.** Codex does not run a new hook until the user trusts it. The Shipyard hook is the key guard: it stops agents reading `~/.shipyard/secrets.env` and apps' `.env` files. The installer must not, and you must not, approve it for them. Tell the user, in these words or close to them:
 

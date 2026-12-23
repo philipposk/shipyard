@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,14 +24,14 @@ test('hooks/hooks.json is byte for byte the 0.5.4 file', () => {
   );
 });
 
-test('the deny JSON and the main reason are unchanged', () => {
+test('the deny JSON is unchanged, and the reason says what to do instead', () => {
   assert.equal(
     denyOutput('x'),
     '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"x"}}',
   );
-  assert.equal(REASON, 'Shipyard keeps your keys out of the chat. Use the Shipyard scripts instead (they never show the values).');
-  const grep = evaluate({ tool_name: 'Bash', tool_input: { command: 'grep -rn KEY .' }, cwd: '/work/app' });
-  assert.equal(grep.reason, `${REASON} For a recursive search use the Grep tool, or add --exclude='.env*' (rg: -g '!.env*').`);
+  assert.match(REASON, /^Shipyard keeps your keys out of the chat/);
+  const grep = evaluate({ tool_name: 'Bash', tool_input: { command: 'grep -rn KEY .' } });
+  assert.ok(grep.reason.startsWith(REASON) && grep.reason.includes("add --exclude='.env*' (rg: -g '!.env*')"), grep.reason);
 });
 
 const CWD = '/work/app';
@@ -86,6 +86,9 @@ function lonelyGuard({ withSpyAdapter = false } = {}) {
   return { dir, script: path.join(dir, 'scripts', 'guard-secrets.mjs'), mark };
 }
 
+// The refusal names the scripts next to the guard, so a copy names its own.
+const reasonOf = (reason, script) => denyOutput(reason.replaceAll(path.join(ROOT, 'scripts').replace(/\\/g, '/'), path.dirname(realpathSync(script)).replace(/\\/g, '/')));
+
 const run = (script, input) =>
   spawnSync(process.execPath, [script], {
     input: JSON.stringify(input),
@@ -101,7 +104,7 @@ test('a Claude Code payload never loads the adapter, and denies exactly as befor
       const r = run(g.script, f);
       assert.equal(r.status, 0, f.tool_name);
       const expected = evaluate(f);
-      assert.equal(r.stdout, expected.deny ? `${denyOutput(expected.reason)}\n` : '', f.tool_name);
+      assert.equal(r.stdout, expected.deny ? `${reasonOf(expected.reason, g.script)}\n` : '', f.tool_name);
     }
     assert.equal(existsSync(g.mark), false, 'the adapter was loaded for a Claude Code payload');
     // A payload in another shape does load it (proves the spy works).
@@ -117,10 +120,11 @@ test('without the adapter folder the guard still works, falling back to the old 
   try {
     const read = run(g.script, { tool_name: 'Read', tool_input: { file_path: '/work/app/.env' }, cwd: CWD });
     assert.equal(read.status, 0);
-    assert.equal(read.stdout, `${denyOutput(REASON)}\n`);
+    const reason = reasonOf(REASON, g.script);
+    assert.equal(read.stdout, `${reason}\n`);
     const cursor = run(g.script, { tool_name: 'Bash', tool_input: { command: 'cat .env.local' }, cwd: '', cursor_version: '2.0' });
     assert.equal(cursor.status, 0);
-    assert.equal(cursor.stdout, `${denyOutput(REASON)}\n`);
+    assert.equal(cursor.stdout, `${reason}\n`);
   } finally {
     rmSync(g.dir, { recursive: true, force: true });
   }

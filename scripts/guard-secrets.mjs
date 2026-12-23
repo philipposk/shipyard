@@ -17,11 +17,17 @@
 // if anything inside it breaks, the tool call is allowed. Built-ins only, no network.
 import os from 'node:os';
 import path from 'node:path';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, opendirSync, realpathSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+const PLUGIN_SCRIPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url))).replace(/\\/g, '/');
+
+// Names the exact commands, so the agent does not have to guess its way around the block.
 export const REASON =
-  'Shipyard keeps your keys out of the chat. Use the Shipyard scripts instead (they never show the values).';
+  'Shipyard keeps your keys out of the chat, so this did not run: it could show key values. What works instead: ' +
+  `save a key with  printf '%s' "$VALUE" | node "${PLUGIN_SCRIPTS}/env-set.mjs" NAME --file .env.local  ` +
+  `(Shipyard's own keys: secrets-set.mjs in the same folder); see which names are set with  node "${PLUGIN_SCRIPTS}/env-set.mjs" --list --file .env.local ; ` +
+  'use the keys without showing them with  node --env-file=.env.local script.mjs  or  set -a; source .env.local; set +a ; ls, cp .env.example .env.local, git check-ignore and writing with >> all work.';
 
 const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 // Tools besides Bash that run a command line. Any other tool's `command` argument is read the same way.
@@ -30,26 +36,33 @@ const SHELL_KEYS = ['command', 'cmd', 'script'];
 const SEARCH_TOOLS = new Set(['Grep', 'Glob']);
 
 const norm = (p) => String(p).replace(/\\/g, '/');
+/** Without the slashes at the end. A loop, because a pattern takes seconds on a very long run of slashes. */
+const noEndSlash = (s) => {
+  let n = s.length;
+  while (n > 0 && s[n - 1] === '/') n--;
+  return n === s.length ? s : s.slice(0, n);
+};
 const baseName = (p) => {
-  const s = norm(p).replace(/\/+$/, '');
+  const s = noEndSlash(norm(p));
   return s.slice(s.lastIndexOf('/') + 1);
 };
 const BACKUPS_REASON =
   'Backups hold your users\' personal data, so Shipyard keeps them out of the chat. You can list the folders and delete old ones. To restore, a script on your computer reads them without printing them.';
 const isExampleName = (s) => /\.(example|sample|template)$/i.test(s.replace(/[^A-Za-z0-9]+$/, ''));
 
-/** secrets.env (and backups of it), .env, .env.local, .env.production ... but not .env.example. */
+/** secrets.env (and backups of it), .env, .env.local, .env.production, .envrc, .dev.vars ... but not .env.example. */
 export function isSensitiveName(name) {
   const n = String(name).toLowerCase();
   if (n.startsWith('secrets.env')) return true;
-  if (n === '.env') return true;
+  if (n === '.env' || n === '.envrc') return true;
+  if (n === '.dev.vars' || n.startsWith('.dev.vars.')) return !isExampleName(n); // Cloudflare's .env
   if (n.startsWith('.env.')) return !isExampleName(n);
   return false;
 }
 
 // ".env" or ".env.something" as a whole name inside free text (a command or a glob).
-// "process.env.X", ".envrc" and "foo.env" do not match.
-const ENV_NAME = /(?<![A-Za-z0-9_-])\.env(?:\.[A-Za-z0-9_.*?[\]{},-]*)?(?![A-Za-z0-9_-])/g;
+// "process.env.X" and "foo.env" do not match. Any case: the usual Mac and Windows disks open .ENV as .env.
+const ENV_NAME = /(?<![A-Za-z0-9_-])\.(?:env(?:rc)?|dev\.vars)(?:\.[A-Za-z0-9_.*?[\]{},-]*)?(?![A-Za-z0-9_-])/gi;
 
 /** Does this text name a keys file? */
 export function mentionsSecretFile(text) {
@@ -79,7 +92,7 @@ function expandHome(p) {
 }
 
 const sameOrInside = (p, dir) => {
-  const a = expandHome(p).replace(/\/+$/, '');
+  const a = noEndSlash(expandHome(p));
   return a === dir || a.startsWith(`${dir}/`);
 };
 
@@ -92,7 +105,7 @@ function inBackups(text, env) {
   const home = shipyardHome(env);
   const backups = `${home}/backups`;
   const check = (x) => {
-    const p = path.posix.normalize(expandHome(norm(x).replace(/^file:\/\//i, '').replace(/^\$\{?HOME\}?(?=\/|$)/, '~'))).replace(/\/+$/, '');
+    const p = noEndSlash(path.posix.normalize(expandHome(norm(x).replace(/^file:\/\//i, '').replace(/^\$\{?HOME\}?(?=\/|$)/, '~'))));
     return sameOrInside(p, backups) || BACKUPS_NAME.test(p) || BACKUPS_NAME.test(norm(x));
   };
   const t = String(text);
@@ -117,7 +130,7 @@ function pluginRoots(env) {
   const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const roots = new Set([norm(here)]);
   if (env.CLAUDE_PLUGIN_ROOT) roots.add(norm(path.resolve(env.CLAUDE_PLUGIN_ROOT)));
-  return [...roots].map((r) => r.replace(/\/+$/, ''));
+  return [...roots].map((r) => noEndSlash(r));
 }
 
 // ---------- reading a shell command ----------
@@ -125,7 +138,9 @@ function pluginRoots(env) {
 /**
  * Split a shell command into simple commands. Not a full shell parser, just
  * enough to see which program runs and what it is given. Each segment:
- *   { words: [unquoted words], unsafe: true if it has a redirect or $( ) / backticks }
+ *   { words: [unquoted words], unsafe: true if it has a redirect or $( ) / backticks,
+ *     sep: what ended it ('|' = its output goes to the next one), sub: it starts a $( ), literals: word numbers with a single-quoted $ }
+ * Text after a `#` is a comment: it is left out, and kept in `segments.comments`.
  * `$(...)` and backticks start a new segment for what runs inside them.
  */
 export function splitCommand(cmd) {
@@ -134,17 +149,29 @@ export function splitCommand(cmd) {
   let word = '';
   let hasWord = false;
   let unsafe = false;
+  let literal = false; // the word has a $ inside single quotes, so nothing is filled in there
+  let literals = new Set();
+  let sub = false; // this segment starts a $( ) or backtick
+  segments.comments = '';
 
   const endWord = () => {
-    if (hasWord) words.push(word);
+    if (hasWord) {
+      if (literal) literals.add(words.length);
+      words.push(word);
+    }
     word = '';
     hasWord = false;
+    literal = false;
   };
-  const endSegment = () => {
+  const endSegment = (sep = '') => {
     endWord();
-    if (words.length > 0 || unsafe) segments.push({ words, unsafe });
+    if (words.length > 0 || unsafe) {
+      segments.push({ words, unsafe, sep, sub, literals });
+      sub = false;
+    }
     words = [];
     unsafe = false;
+    literals = new Set();
   };
 
   const s = String(cmd);
@@ -153,7 +180,10 @@ export function splitCommand(cmd) {
     const c = s[i];
     if (quote === "'") {
       if (c === "'") quote = null;
-      else word += c;
+      else {
+        if (c === '$') literal = true;
+        word += c;
+      }
       continue;
     }
     if (c === '\\' && i + 1 < s.length) {
@@ -174,6 +204,7 @@ export function splitCommand(cmd) {
         endSegment();
         if (c === '$') i++;
         unsafe = false;
+        sub = true;
       } else word += c;
       continue;
     }
@@ -184,6 +215,11 @@ export function splitCommand(cmd) {
       unsafe = true;
       endSegment();
       if (c === '$') i++;
+      sub = true;
+    } else if (c === '#' && !hasWord && (i === 0 || /[\s;&|(]/.test(s[i - 1]))) {
+      const end = s.indexOf('\n', i);
+      segments.comments += `${s.slice(i, end === -1 ? s.length : end)}\n`;
+      i = (end === -1 ? s.length : end) - 1;
     } else if (c === '<' || c === '>') {
       unsafe = true;
       endWord();
@@ -192,7 +228,7 @@ export function splitCommand(cmd) {
       word += c; // part of a redirect like 2>&1 or &>file
       hasWord = true;
     } else if (c === ';' || c === '|' || c === '&' || c === '\n' || c === '\r' || c === '(' || c === ')') {
-      endSegment();
+      endSegment(c === '|' && s[i + 1] !== '|' && s[i - 1] !== '|' ? '|' : '');
     } else if (c === ' ' || c === '\t') {
       endWord();
     } else {
@@ -204,16 +240,52 @@ export function splitCommand(cmd) {
   return segments;
 }
 
-const WRAPPERS = new Set(['sudo', 'command', 'builtin', 'exec', 'nohup', 'time', 'nice', '!', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '{', '}']);
+const WRAPPERS = new Set(['sudo', 'doas', 'command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'ionice', 'stdbuf', 'caffeinate', 'timeout', 'gtimeout', 'watch', 'xargs', '!', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '{', '}']);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+// Flags of a wrapper that take the next word, so that word is not mistaken for the program.
+const WRAPPER_VALUE_FLAGS = {
+  sudo: /^-[ugpCThRDU]$/, doas: /^-[uC]$/, nice: /^-n$/, ionice: /^-[cnp]$/, stdbuf: /^-[ioe]$/, caffeinate: /^-[tw]$/, exec: /^-a$/,
+  timeout: /^-[ks]$/, gtimeout: /^-[ks]$/, watch: /^-n$/, xargs: /^-[nPILdsaEJR]$/, env: /^-[uCS]$/,
+};
 
-/** The program a segment runs, plus its arguments. Skips VAR=x prefixes and wrappers like sudo. */
+/**
+ * The program a segment runs, plus its arguments. Skips VAR=x prefixes and wrappers with their flags:
+ * `sudo -E env`, `timeout 5 env`, `env X=1 cat f` and `xargs cat` run env, env, cat and cat.
+ * `at` is the word number of the program, `via` the wrappers it was reached through.
+ */
 function programOf(words) {
   let i = 0;
-  while (i < words.length && (ASSIGNMENT.test(words[i]) || WRAPPERS.has(words[i]))) i++;
-  if (i >= words.length) return { name: '', args: [] };
+  const via = [];
+  while (i < words.length) {
+    if (ASSIGNMENT.test(words[i])) {
+      i++;
+      continue;
+    }
+    const w = WRAPPERS.has(words[i]) ? words[i] : baseName(words[i]).toLowerCase();
+    let next = i + 1;
+    if (w === 'env' || (WRAPPERS.has(w) && w !== 'command' && w !== 'builtin')) {
+      const takes = WRAPPER_VALUE_FLAGS[w];
+      while (next < words.length && (words[next].startsWith('-') || (w === 'env' && ASSIGNMENT.test(words[next])))) next += takes?.test(words[next]) ? 2 : 1;
+      if ((w === 'timeout' || w === 'gtimeout') && next < words.length) next++; // the time limit
+    }
+    // `env` with nothing after it (or only a redirect) prints everything: that is the program itself.
+    if (w === 'env' ? next >= words.length || /^[<>&\d]/.test(words[next]) : !WRAPPERS.has(w)) break;
+    via.push(w);
+    i = next;
+  }
+  if (i >= words.length) return { name: via.includes('xargs') ? 'echo' : '', args: [], at: i, via };
   const name = baseName(words[i]).toLowerCase().replace(/\.(exe|cmd)$/, '');
-  return { name, args: words.slice(i + 1) };
+  return { name, args: words.slice(i + 1), at: i, via };
+}
+
+/** Is this `node <one of Shipyard's own scripts>`? They handle keys themselves and print no values. */
+function isPluginScript(prog, env) {
+  const script = prog.args[0];
+  if (prog.name !== 'node' || !script || script.startsWith('-') || script.includes('\0')) return false;
+  const target = expandHome(script);
+  if (target.split('/').includes('..')) return false;
+  const lower = process.platform === 'win32' ? (x) => x.toLowerCase() : (x) => x;
+  return pluginRoots(env).some((root) => lower(target).startsWith(`${lower(root)}/scripts/`) && target.endsWith('.mjs'));
 }
 
 /** A lone node/npm/npx command that Shipyard trusts to handle keys itself. */
@@ -222,14 +294,7 @@ function isTrustedInvocation(segments, env) {
   const { words } = segments[0];
   const first = words[0] ?? '';
   const prog = baseName(first).toLowerCase().replace(/\.(exe|cmd)$/, '');
-  if (prog === 'node') {
-    const script = words[1];
-    if (!script || script.startsWith('-') || script.includes('\0')) return false;
-    const target = expandHome(script);
-    if (target.split('/').includes('..')) return false;
-    const lower = process.platform === 'win32' ? (x) => x.toLowerCase() : (x) => x;
-    return pluginRoots(env).some((root) => lower(target).startsWith(`${lower(root)}/scripts/`) && target.endsWith('.mjs'));
-  }
+  if (prog === 'node') return isPluginScript({ name: 'node', args: words.slice(1) }, env);
   if (prog === 'npm') {
     if (words[1] !== 'run' && words[1] !== 'run-script') return false;
     // `npm run env` is npm's built-in way to print the whole environment.
@@ -243,10 +308,17 @@ function isTrustedInvocation(segments, env) {
   return false;
 }
 
-// Programs that only look at a keys file's name or delete it, never its contents.
+// Programs that only look at a keys file's name or size, make it, or delete it, never its contents.
+const NAME_ONLY = new Set(['ls', 'stat', 'test', '[', '[[', 'rm', 'chmod', 'dir', 'touch', 'wc', 'du', 'basename', 'dirname', 'realpath', 'readlink', 'new-item', 'test-path', 'remove-item']);
+const NAME_ONLY_GIT = new Set(['check-ignore', 'ls-files', 'rm', 'status', 'mv', 'reset']);
+const gitSub = (args) => args.find((a, k) => !a.startsWith('-') && args[k - 1] !== '-C' && args[k - 1] !== '-c');
 function onlyTouchesName({ name, args }) {
-  if (['ls', 'stat', 'test', '[', '[[', 'rm', 'chmod', 'dir'].includes(name)) return true;
-  return name === 'git' && ['check-ignore', 'ls-files', 'rm'].includes(args.find((a) => !a.startsWith('-')));
+  if (NAME_ONLY.has(name)) return !args.some((a) => a.startsWith('--files0-from'));
+  if (name !== 'git') return false;
+  const sub = gitSub(args);
+  if (NAME_ONLY_GIT.has(sub)) return !args.some((a) => (sub === 'status' && /^-(v|vv)$|^--verbose$/.test(a)) || a.startsWith('--pathspec-from-file'));
+  if (sub === 'diff') return args.some((a) => /^--(name-only|name-status|stat|quiet)$/.test(a));
+  return sub === 'log' && !args.some((a) => /^-([pucSG]|U\d*)|^--(patch|cc|unified)/.test(a));
 }
 
 // Programs allowed to be pointed at the whole ~/.shipyard folder or a glob inside it.
@@ -261,12 +333,18 @@ export const TOKEN_FILES = [
   /(^|\/)com\.vercel\.cli\/(data\/)?auth\.json$/i, // Vercel CLI (Linux, macOS, Windows)
   /(^|\/)\.supabase\/access-token$/i, // Supabase CLI
   /(^|\/)\.config\/stripe\/config\.toml$/i, // Stripe CLI
+  /(^|\/)\.aws\/credentials$/i, // AWS CLI
+  /(^|\/)\.pgpass$/i, // psql
+  /(^|\/)gcloud\/(credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials\/.*)$/i, // Google Cloud CLI
+  /(^|\/)\.docker\/config\.json$/i, // Docker
 ];
 
 /** Does this path (or a word in a command) name a CLI token file? */
 export function isTokenFile(p) {
-  const s = norm(p).replace(/^file:\/\//i, '').replace(/\/+$/, '');
-  return TOKEN_FILES.some((re) => re.test(s));
+  const s = noEndSlash(norm(p).replace(/^file:\/\//i, ''));
+  if (TOKEN_FILES.some((re) => re.test(s))) return true;
+  // npm's login is in the home folder. An app's own .npmrc holds settings.
+  return expandHome(s.replace(/^\$\{?HOME\}?(?=\/)/, '~')).toLowerCase() === `${norm(os.homedir())}/.npmrc`.toLowerCase();
 }
 
 // Inline scripts that print the whole environment: node -p process.env, python3 -c "print(os.environ)".
@@ -274,11 +352,18 @@ export function isTokenFile(p) {
 const INLINE_FLAGS = { node: ['-e', '-p', '--eval', '--print', '-pe'], bun: ['-e', '-p', '--eval', '--print'], deno: ['eval'], python: ['-c'], python3: ['-c'], ruby: ['-e'], perl: ['-e', '-E'] };
 const WHOLE_ENV = {
   js: /(?<!Object\.keys\(\s*)\b(process\.env|Bun\.env)\b(?!\s*(\.|\[|\?\.))|\bDeno\.env\.toObject\(\)/,
-  python: /(?<!keys\(\s*)\bos\.environ\b(?!\s*(\.|\[))|\bos\.environ\.(items|copy|values)\b/,
+  python: /(?<!keys\(\s*|\benv\s*=\s*)\bos\.environ\b(?!\s*(\.|\[))|\bos\.environ\.(items|copy|values)\b/,
   ruby: /\bENV\b(?!\s*(\[|\.fetch|\.key\?|\.keys))/,
   perl: /%ENV\b/,
 };
-function inlineScriptPrintsEnv({ name, args }) {
+// One named key printed: console.log(process.env.OPENAI_API_KEY). Its length, or whether it is there, is fine.
+const PRINTS_NAMED_KEY = /(?:console\.(?:log|error|info|warn|dir)|process\.stdout\.write|\bprint|\bputs|\bp|JSON\.stringify)\s*\(?\s*(?:process\.env(?:\.|\[\s*['"])|Bun\.env\.|os\.environ\[\s*['"]|os\.(?:environ\.get|getenv)\(\s*['"]|ENV\[\s*['"]|\$ENV\{)(\w+)['"\])}]*\s*(?:[),;]|$)/g;
+const printsNamedKey = (code) => [...code.matchAll(PRINTS_NAMED_KEY)].some((m) => isKeyVariable(m[1]));
+const isKeyVariable = (name) => /(^|_)(\w*KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS)S?(_|$)/i.test(name) && !/^(NEXT_PUBLIC|VITE|EXPO_PUBLIC|PUBLIC)_|PUBLISHABLE|(^|_)MONKEY/i.test(name);
+
+const TOKEN_MENTION = /\.config\/(gh\/hosts\.ya?ml|stripe\/config\.toml)|\.netrc\b|com\.vercel\.cli|\.supabase\/access-token|\.aws\/credentials|\.pgpass|\.shipyard\b/;
+function inlineScriptPrintsEnv({ name: program, args }) {
+  const name = /^python/.test(program) ? 'python' : program === 'tsx' ? 'node' : program;
   const flags = INLINE_FLAGS[name];
   if (!flags) return false;
   const kind = name === 'node' || name === 'bun' || name === 'deno' ? 'js' : name.startsWith('python') ? 'python' : name;
@@ -286,23 +371,41 @@ function inlineScriptPrintsEnv({ name, args }) {
     const a = args[k];
     const joined = flags.find((f) => f.startsWith('-') && a.startsWith(f) && a.length > f.length && f.length === 2);
     const code = flags.includes(a) ? args[k + 1] : joined ? a.slice(2) : null;
-    if (typeof code === 'string' && WHOLE_ENV[kind].test(code)) return true;
+    if (typeof code === 'string' && (WHOLE_ENV[kind].test(code) || printsNamedKey(code))) return true;
+    if (typeof code === 'string' && /^-(p|pe|-print)/.test(a) && isKeyVariable(/^\s*process\.env\.(\w+)\s*;?\s*$/.exec(code)?.[1] ?? '')) return true;
   }
   return false;
 }
 
 function printsEnvironment(prog, segmentWords) {
   let { name, args } = prog;
-  // `npx supabase ...`, `pnpm dlx stripe ...`: look at the tool being run.
-  if (['npx', 'pnpx', 'bunx'].includes(name) || ((name === 'pnpm' || name === 'yarn') && args[0] === 'dlx')) {
-    const rest = name === 'pnpm' || name === 'yarn' ? args.slice(1) : args;
+  // `npx supabase ...`, `pnpm dlx stripe ...`, `npm exec printenv`: look at the tool being run.
+  for (let n = 0; n < 3; n++) {
+    const manager = ['npm', 'pnpm', 'yarn', 'bun'].includes(name) && ['dlx', 'exec', 'x'].includes(args[0]);
+    // `dotenv -e .env.local -- printenv` loads the keys, then runs what follows.
+    const loader = name === 'dotenv' || name === 'dotenv-cli' || name === 'dotenvx';
+    if (!manager && !loader && !['npx', 'pnpx', 'bunx'].includes(name)) break;
+    let rest = manager ? args.slice(1) : args;
+    if (loader) {
+      if (rest[0] === 'run') rest = rest.slice(1);
+      while (rest.length && rest[0].startsWith('-')) rest = rest.slice(/^-[efcvp]$/.test(rest[0]) ? 2 : 1);
+    }
     const k = rest.findIndex((a) => !a.startsWith('-'));
     if (k !== -1) {
       name = baseName(rest[k]).replace(/@[^/]*$/, '').toLowerCase();
       args = rest.slice(k + 1);
-    }
+    } else break;
   }
   if (name === 'printenv') return true;
+  // PowerShell's list of variables: gci env:, Get-ChildItem Env:, dir env:*
+  if (['gci', 'get-childitem', 'dir', 'ls', 'get-item', 'gi'].includes(name) && args.some((a) => /^env:[\\/]?\*?$/i.test(a))) return true;
+  // The finished compose file has every value filled in. And a shell in a container prints that container's keys.
+  if (name === 'docker' || name === 'docker-compose' || name === 'podman') {
+    const compose = name === 'docker-compose' || args.includes('compose');
+    if (compose && args.includes('config') && !args.some((a) => /^(-q|--quiet|--services|--volumes|--images|--profiles|--no-interpolate|--hash)/.test(a))) return true;
+    if (args.some((a) => a === 'exec' || a === 'run') && /^(env|printenv)$/.test(args.at(-1) ?? '')) return true;
+  }
+  if (name === 'jq' && args.some((a) => /(^|[^.\w"$])env(?!\s*\.|\w)|\$ENV(?!\s*\.|\w)/.test(a) && !/^[\w./-]+\.\w+$/.test(a))) return true;
   if (name === 'env') {
     // `env` alone prints everything; `env FOO=1 some-command` just runs a command.
     return args.filter((a) => !a.startsWith('-') && !ASSIGNMENT.test(a)).length === 0;
@@ -451,7 +554,7 @@ function reachesHome(word, home, from) {
 
 /** Is this folder the keys folder's parent, or further up? (`find ~ ...` walks into it.) */
 function aboveHome(dir, home) {
-  return dir !== null && dir !== home && home.startsWith(`${dir.replace(/\/+$/, '')}/`);
+  return dir !== null && dir !== home && home.startsWith(`${noEndSlash(dir)}/`);
 }
 
 // ---------- recursive searches (they ignore .gitignore and walk into .env files) ----------
@@ -492,51 +595,380 @@ function clusterHas(args, chars, stopAt) {
   });
 }
 
-/** Returns true when this search command would walk into keys files without excluding them. */
-function searchesKeysFiles({ name, args }, segmentWords) {
+// Flags of each search program that take the next word, so what is left are the pattern and the folders.
+const SEARCH_VALUE_FLAGS = {
+  grep: { short: 'efmABCdD', long: /^--(regexp|file|max-count|after-context|before-context|include|exclude|exclude-dir|exclude-from|directories|devices|label|binary-files)$/ },
+  rg: { short: 'gefmABCjtTMErd', long: /^--(glob|iglob|regexp|file|max-count|after-context|before-context|context|threads|type|type-not|type-add|max-columns|encoding|replace|max-depth|sort|sortr|ignore-file|color|colors|max-filesize|engine)$/ },
+  ag: { short: 'ABCGgmp', long: /^--(ignore|ignore-dir|after|before|context|file-search-regex|max-count|path-to-ignore|depth|pager)$/ },
+};
+
+/** The words of a search command that are neither flags nor flag values, and which of them is the pattern (null = given by -e or -f). */
+function searchOperands(prog) {
+  const f = SEARCH_VALUE_FLAGS[GREP_NAMES.has(prog.name) ? 'grep' : prog.name];
+  const out = [];
+  let own = false;
+  let flags = true;
+  for (let k = 0; k < prog.args.length; k++) {
+    const a = prog.args[k];
+    if (a === '>' || a === '<') {
+      k++;
+      continue;
+    }
+    if (flags && a === '--') flags = false;
+    else if (flags && a.startsWith('--')) {
+      if (/^--(regexp|file)(=|$)/.test(a)) own = true;
+      if (f.long.test(a)) k++;
+    } else if (flags && a.startsWith('-') && a.length > 1) {
+      for (let j = 1; j < a.length; j++) {
+        if (!f.short.includes(a[j])) continue;
+        if (a[j] === 'e' || (a[j] === 'f' && prog.name !== 'ag')) own = true;
+        if (j === a.length - 1) k++;
+        break;
+      }
+    } else if (!/^\d$/.test(a) || prog.args[k + 1] !== '>') out.push(k);
+  }
+  const pattern = own || prog.args.includes('--files') ? null : (out.shift() ?? null);
+  return { pattern, folders: out };
+}
+
+const matchesGlob = (name, glob) => {
+  try {
+    return expandBraces(String(glob).slice(String(glob).lastIndexOf('/') + 1)).some((g) => globToRegex(g).test(name));
+  } catch {
+    return true;
+  }
+};
+
+const WALK_MAX = 30_000;
+const WALK_MS = 1500;
+
+/**
+ * Is there really a keys file (or a CLI login file) somewhere below this folder? Looks at names only.
+ * node_modules and .git are skipped: they hold no keys of yours and are most of the files.
+ * Too much to look through counts as yes. `only`: the file names the command would open ([] = all), `skip`: the ones it leaves out.
+ */
+export function keysBelow(root, { only = [], skip = [], skipDirs = [] } = {}, home = null) {
+  // The whole disk: the home folder is in there somewhere, also on Windows, where `/` is not written as its parent.
+  if (/^(?:[A-Za-z]:)?\/*$/.test(root)) return true;
+  if (home && (root === home || aboveHome(root, home))) return true;
+  const hit = (dir, name) => (isSensitiveName(name) || isTokenFile(`${dir}/${name}`)) && (only.length === 0 || only.some((g) => matchesGlob(name, g))) && !skip.some((g) => matchesGlob(name, g));
+  try {
+    if (!statSync(root).isDirectory()) return hit(noEndSlash(root).slice(0, root.lastIndexOf('/')), baseName(root));
+  } catch {
+    return false; // nothing there
+  }
+  const end = Date.now() + WALK_MS;
+  let left = WALK_MAX;
+  const queue = [root];
+  while (queue.length) {
+    const dir = queue.pop();
+    let d;
+    try {
+      d = opendirSync(dir);
+    } catch {
+      continue; // not ours to read, so the command cannot read it either
+    }
+    try {
+      for (let e = d.readSync(); e; e = d.readSync()) {
+        if (--left <= 0 || (left % 256 === 0 && Date.now() > end)) return true;
+        if (e.isDirectory()) {
+          if (e.name !== 'node_modules' && e.name !== '.git' && !skipDirs.some((g) => matchesGlob(e.name, g))) queue.push(`${dir}/${e.name}`);
+        } else if (hit(dir, e.name)) return true;
+      }
+    } finally {
+      d.closeSync();
+    }
+  }
+  return false;
+}
+
+/** The values of plain variables in a command: `D=src; grep -r x $D`, `for d in src app; do ...`. Null for one that cannot be known. */
+function plainVariables(segments) {
+  const vars = new Map();
+  if (segments.some((s) => s.words.some((w) => /^(read|eval|IFS=.*|mapfile|readarray)$/.test(w)) || (s.words[0] === 'printf' && s.words[1] === '-v'))) return vars;
+  const add = (name, value) => vars.set(name, /[$`*?[{~:]/.test(value) || vars.get(name) === null ? null : [...(vars.get(name) ?? []), value]);
+  for (const { words } of segments) {
+    if (words[0] === 'for' && words[2] === 'in') for (const v of words.slice(3)) add(words[1], v);
+    for (const w of words) {
+      const m = /^([A-Za-z_]\w*)=(.*)$/s.exec(w);
+      if (m) add(m[1], m[2]);
+    }
+  }
+  return vars;
+}
+
+/**
+ * Would this search command print lines from a keys file? Looks at the folders it really names.
+ * `been`: every folder the shell may have been in, for a `cd` that did not happen or did not last.
+ */
+function searchesKeysFiles(prog, here, home, { been = [], vars = new Map() } = {}) {
+  const { name, args } = prog;
+  let only = [];
+  let skip = [];
+  let skipDirs = [];
   if (GREP_NAMES.has(name)) {
     const recursive =
       args.some((a) => a === '--recursive' || a === '--dereference-recursive' || a === '--directories=recurse') ||
       clusterHas(args, 'rR', 'efmABCdD') ||
       optionValues(args, ['--directories'], ['-d']).includes('recurse');
     if (!recursive) return false;
-    return !optionValues(args, ['--exclude'], []).some(hidesEnvFiles);
-  }
-  if (name === 'rg') {
+    skip = optionValues(args, ['--exclude'], []);
+    only = optionValues(args, ['--include'], []);
+    skipDirs = optionValues(args, ['--exclude-dir'], []);
+  } else if (name === 'rg') {
     const wide =
       args.some((a) => a === '--hidden' || a === '--unrestricted' || a === '-.' || /^--no-ignore/.test(a)) ||
       clusterHas(args, 'u.', 'egfmABCjtTMErd');
-    if (!wide) return false;
-    return !optionValues(args, ['--glob', '--iglob'], ['-g']).some((g) => g.startsWith('!') && hidesEnvFiles(g));
-  }
-  if (name === 'ag') {
+    const globs = optionValues(args, ['--glob', '--iglob'], ['-g']);
+    if (!wide || args.includes('--files')) return false;
+    skip = globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1));
+    only = globs.filter((g) => !g.startsWith('!'));
+    if (optionValues(args, ['--type'], ['-t']).length > 0) return false; // no file type covers .env
+  } else if (name === 'ag') {
     const wide = args.some((a) => a === '--unrestricted' || a === '--hidden') || clusterHas(args, 'u', 'ABCGgmpQ');
     if (!wide) return false;
-    return !optionValues(args, ['--ignore'], []).some(hidesEnvFiles);
+    skip = optionValues(args, ['--ignore'], []);
+  } else {
+    return name === 'git' && gitSub(args) === 'grep' && args.includes('--no-exclude-standard');
   }
-  if (name === 'git' && args.find((a) => !a.startsWith('-')) === 'grep') {
-    return args.includes('--no-exclude-standard');
+  if (printsNoLines(prog)) return false;
+  const folders = searchOperands(prog).folders.map((k) => args[k]);
+  const named = (folders.length ? folders : ['.']).flatMap((f) => {
+    const m = /^\$\{?([A-Za-z_]\w*)\}?(?=\/|$)/.exec(f);
+    return (m && vars.get(m[1])?.map((v) => v + f.slice(m[0].length))) || [f];
+  });
+  return named.some((f) => {
+    const dir = resolveDir(f, here, home);
+    const look = (d) => keysBelow(d || '/', { only, skip, skipDirs }, home);
+    if (dir !== null) return existsSync(dir || '/') ? look(dir) : been.map((b) => resolveDir(f, b, home)).some((d) => d && look(d));
+    if (skip.some(hidesEnvFiles)) return false;
+    // A wildcard or a variable in the name, or the folder is unknown: be careful, unless only other files are opened.
+    return only.length === 0 || only.some((g) => globMatchesSecret(g) || mentionsSecretFile(g) || /^\*+$/.test(g));
+  });
+}
+
+/** grep -q, -c, -l: says whether or where, never a line of the file. */
+function printsNoLines({ name, args }) {
+  if (!GREP_NAMES.has(name) && name !== 'rg') return false;
+  return args.some((a) => /^--(quiet|silent|count|files-with-matches|files-without-match)$/.test(a)) || clusterHas(args, name === 'rg' ? 'qcl' : 'qclL', SEARCH_VALUE_FLAGS[name === 'rg' ? 'rg' : 'grep'].short);
+}
+
+// Programs that take names from a list (`| xargs cat`, `| while read f`), and programs that print what a file holds.
+const takesNames = (prog) => prog.via.some((v) => v === 'xargs' || v === 'while') || ['parallel', 'read', 'sh', 'bash', 'zsh'].includes(prog.name);
+const PRINTERS = new Set(['cat', 'bat', 'head', 'tail', 'less', 'more', 'nl', 'tac', 'strings', 'base64', 'xxd', 'od', 'hexdump', 'sed', 'awk', 'gawk', 'cut', 'sort', 'uniq', 'jq', 'tee', 'type', 'get-content', 'gc', 'cp', 'diff', 'paste', 'column', ...['grep', 'egrep', 'fgrep', 'rg', 'ag']]);
+
+/** Are the names this segment prints handed to a program that opens them? `cat $(ls .env*)`, `find . | xargs cat` */
+function namesAreOpened(segments, k) {
+  let first = k;
+  while (first > 0 && !segments[first].sub && segments[first - 1].sep === '|') first--;
+  if (segments[first].sub && first > 0 && PRINTERS.has(programOf(segments[first - 1].words).name)) return true;
+  for (let i = k; segments[i]?.sep === '|' && segments[i + 1]; i++) {
+    const next = programOf(segments[i + 1].words);
+    if (!takesNames(next)) continue;
+    if (next.via.includes('xargs') && (onlyTouchesName(next) || printsNoLines(next) || next.name === 'echo')) continue;
+    return true;
   }
   return false;
 }
 
-/**
- * `--exclude='.env*'` and `-g '!.env*'` name the keys files in order to hide them from a search.
- * Drop those words before looking for keys-file names.
- */
-function withoutExclusions(words) {
-  const name = programOf(words).name;
-  if (!GREP_NAMES.has(name) && name !== 'rg' && name !== 'ag') return { words, dropped: false };
-  let dropped = false;
-  const kept = words.filter((w, k, all) => {
-    const drop = /^--(exclude|glob|iglob|ignore)=/.test(w) || /^-g!/.test(w) || ['--exclude', '--glob', '--iglob', '--ignore', '-g'].includes(all[k - 1]);
-    if (drop && mentionsSecretFile(w)) dropped = true;
-    return !drop;
+/** `find . -type f -exec cat {} +`, `find . | xargs grep KEY`: does it print a keys file it would really come across? */
+function findPrintsKeys(prog, segments, k, here, home) {
+  const { args } = prog;
+  const roots = [];
+  for (const a of args) {
+    if (a.startsWith('-') || a === '!' || a === '(') break;
+    roots.push(a);
+  }
+  const e = args.findIndex((a) => /^-(exec|execdir|ok|okdir)$/.test(a));
+  const run = e === -1 ? null : programOf(args.slice(e + 1));
+  const opens = (run && !onlyTouchesName(run) && !printsNoLines(run) && run.name !== 'echo') || namesAreOpened(segments, k);
+  if (!opens) return false;
+  const only = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== '-name' && args[i] !== '-iname') continue;
+    const not = args[i - 1] === '!' || args[i - 1] === '-not';
+    if (not && hidesEnvFiles(args[i + 1])) return false;
+    if (!not && args[i + 1] !== undefined) only.push(args[i + 1]);
+  }
+  // `find -name '*'` does match names that start with a dot.
+  return (roots.length ? roots : ['.']).some((r) => {
+    const dir = resolveDir(r, here, home);
+    return dir !== null && keysBelow(dir || '/', { only }, home);
   });
-  return { words: kept, dropped };
 }
 
-const TIP = ' For a recursive search use the Grep tool, or add --exclude=\'.env*\' (rg: -g \'!.env*\').';
+const TIP = ' There is a keys file below the folder you search: add --exclude=\'.env*\' (rg: -g \'!.env*\'), or name a folder without one, like src/.';
+
+// Programs that open a file on the screen of the person, not in the chat.
+const OPENERS = new Set(['open', 'code', 'cursor', 'xdg-open', 'subl', 'zed', 'idea', 'start', 'invoke-item']);
+const COPIERS = new Set(['cp', 'mv', 'copy', 'move', 'copy-item', 'move-item', 'install']);
+const TEXT_FLAGS = /^(-m|-am|-b|-t|-n|-d|--message|--body|--title|--notes|--description|--subject)$/;
+const TEXT_FIELD = /^(body|title|message|description|name|notes|text|labels?)(\[\])?=(?!@)/;
+const EXCLUDES = /^--(exclude|exclude-dir|ignore|ignore-pattern)$/;
+const ENV_FILE_FLAG = /^--env-file(-if-exists)?$/;
+
+/**
+ * The words of a segment that could make it show a keys file. Words that only mention one are left out: text for echo or a
+ * commit message, a search pattern, an exclude rule, a file that is only written, listed, made or loaded.
+ * Everything not known to be harmless stays in.
+ */
+function riskyWords(segments, k, env, home, loud) {
+  const { words } = segments[k];
+  const prog = programOf(words);
+  const { name, args, at } = prog;
+  const drop = new Set();
+  const own = (w) => writableEnvFile(w, home);
+  const dropArgs = (test = () => true) => args.forEach((a, i) => {
+    if (words[at + i] !== '<' && words[at + i] !== '>' && test(a, i)) drop.add(at + 1 + i);
+  });
+
+  words.forEach((w, i) => {
+    const flag = /^(--?[A-Za-z][\w-]*)=(.*)$/s.exec(w);
+    const before = words[i - 1] ?? '';
+    // Written to, not read. (In `>> f` the second > is a word of its own.)
+    if (before === '>' && own(w)) drop.add(i);
+    // A helper's output flag: `save-key --output .env.local`, `--dest=.env.local`.
+    if (i > at && (flag ? WRITE_FLAGS.has(flag[1]) && own(flag[2]) : WRITE_FLAGS.has(before) && own(w) && !(name === 'grep' && before === '-o'))) drop.add(i);
+    // The program loads the keys: `node --env-file=.env.local`, `docker compose --env-file .env.local up`.
+    if (flag ? ENV_FILE_FLAG.test(flag[1]) && own(flag[2]) : ENV_FILE_FLAG.test(before) && own(w)) drop.add(i);
+    // Left out of a search, a copy or an archive.
+    if (flag ? EXCLUDES.test(flag[1]) || (/^--i?glob$/.test(flag[1]) && flag[2].startsWith('!')) : EXCLUDES.test(before)) drop.add(i);
+    if (/^-g!/.test(w) || (/^(-g|--i?glob)$/.test(before) && w.startsWith('!'))) drop.add(i);
+  });
+
+  if (['git', 'gh', 'glab'].includes(name)) {
+    args.forEach((a, i) => {
+      const flag = /^(--[a-z-]+)=/.exec(a);
+      const before = args[i - 1] ?? '';
+      if (TEXT_FLAGS.test(before) || (flag && TEXT_FLAGS.test(flag[1])) || (/^(-f|-F|--field|--raw-field)$/.test(before) && TEXT_FIELD.test(a))) drop.add(at + 1 + i);
+      if (name === 'git' && /^:([!^]|\(exclude\))/.test(a)) drop.add(at + 1 + i);
+    });
+    if (name === 'gh' && args[0] === 'secret' && args[1] === 'set') dropArgs(own);
+  }
+  if (name === 'zip') {
+    const x = args.findIndex((a) => a === '-x' || a === '--exclude');
+    if (x !== -1) dropArgs((a, i) => i > x);
+  }
+
+  const opened = namesAreOpened(segments, k);
+  if (['echo', 'printf', 'write-output', 'write-host'].includes(name) && !opened) dropArgs();
+  if ((onlyTouchesName(prog) || name === 'find') && !opened) dropArgs(); // what find runs is looked at by findPrintsKeys
+  if (OPENERS.has(name) || isPluginScript(prog, env)) dropArgs((a) => !secretsEnvName(a));
+
+  if (GREP_NAMES.has(name) || name === 'rg' || name === 'ag') {
+    const { pattern } = searchOperands(prog);
+    // `git ls-files | grep .env | xargs cat` picks the keys file by name (grep -v leaves it out).
+    const picks = opened && !args.some((a) => a === '--invert-match') && !clusterHas(args, 'v', 'efmABCdDg');
+    if (pattern !== null && !picks) drop.add(at + 1 + pattern);
+    if (!picks) args.forEach((a, i) => (args[i - 1] === '-e' || args[i - 1] === '--regexp') && drop.add(at + 1 + i));
+    if (printsNoLines(prog)) dropArgs();
+  }
+  const plain = args.map((a, i) => i).filter((i) => !args[i].startsWith('-'));
+  if (name === 'jq' || name === 'sed') {
+    // The first plain word is the program: `jq .env package.json`, `sed -n '/.env/p' README.md`.
+    const own1 = args.some((a) => /^-(e|f)$|^--(expression|file|from-file)/.test(a));
+    if (!own1 && plain.length > 0 && !/(^|[;\s/])[rRwW]\s+\S/.test(args[plain[0]])) drop.add(at + 1 + plain[0]);
+    // `sed -i` prints nothing: everything goes back into the file. Only its `w` command writes elsewhere.
+    const inPlace = args.some((a) => /^(-[nErsuz]*i|--in-place)/.test(a));
+    if (name === 'sed' && inPlace && !args.some((a) => /(^|[;{}/\d\s])w\s*[/.~\w-]*\/|\/dev\/|(^|[;{}/])w\s+\S/.test(a) && !own(a))) dropArgs(own);
+  }
+  // Only the names, not the values: `cut -d= -f1 .env.local`.
+  const flags = args.filter((a) => a.startsWith('-')).join(' ');
+  if (name === 'cut' && /^(-d=|-d) -f ?1$/.test(flags.replace(/^-d -f/, '-d -f')) && (args.includes('-d=') || args[args.indexOf('-d') + 1] === '=')) dropArgs(own);
+  if ((name === 'awk' || name === 'gawk') && args[0] === '-F=' && /^\s*\{\s*print \$1;?\s*\}\s*$/.test(args[1] ?? '')) dropArgs(own);
+
+  if (COPIERS.has(name)) {
+    const files = plain.filter((i) => args[i] !== '>' && args[i] !== '<');
+    const dest = args[files.at(-1)];
+    const sources = files.slice(0, -1).map((i) => args[i]);
+    // Into a keys file, or into a folder under the same name: the copy is protected just like the original.
+    const kept = own(dest ?? '') || /(^|\/)\.{0,2}\/?$/.test(dest ?? 'x');
+    if (kept && !/\/dev\//.test(dest) && sources.every((x) => own(x) || !(mentionsSecretFile(x) || globMatchesSecret(x)))) dropArgs();
+  }
+  // Loads the keys into this shell and shows nothing, unless the shell repeats every line it reads.
+  if ((name === 'source' || name === '.') && !loud) dropArgs(own);
+  if (/^(dotenv|dotenv-cli|dotenvx)$/.test(name) || (['npx', 'pnpm', 'bunx'].includes(name) && args.some((a) => /^(dotenv|dotenv-cli|dotenvx)(@|$)/.test(a)))) {
+    dropArgs((a, i) => own(/^-[ef].+/.test(a) ? a.slice(2) : a) && /^-[ef]/.test(/^-[ef].+/.test(a) ? a : (args[i - 1] ?? '')));
+  }
+  // Checked by printsEnvironment: it has to name a protected file.
+  if (words.some((w, i) => w === 'env' && words[i + 1] === 'pull')) dropArgs(own);
+  // `... | tee -a .env.local > /dev/null`: tee also repeats what it writes, so its output has to be thrown away.
+  if (name === 'tee' && words.some((w, i) => w === '/dev/null' && words[i - 1] === '>')) {
+    const end = args.findIndex((a) => a === '>' || a === '<');
+    dropArgs((a, i) => i < end && own(a));
+  }
+  return words.filter((w, i) => !drop.has(i));
+}
+
+const secretsEnvName = (w) => /secrets\.env/i.test(w);
+
+// Programs that run what they are given on stdin, so a heredoc for them is a script and not text.
+const RUNS_STDIN = /^(|<|\$.*|sh|bash|zsh|dash|ksh|fish|done|osascript|pwsh|powershell|ssh|docker|podman|eval|source|\.|psql|make|at|crontab)$/;
+const READS_CODE = /^(node|bun|deno|tsx|python[\d.]*|ruby|perl|php)$/;
+
+/**
+ * The command without the text of its heredocs: a README or a commit message that talks about .env.local reads nothing.
+ * The text stays when a shell runs it (`bash <<EOF`), when the shell fills in $( ) inside it, or when the file it
+ * goes into is used again in the same command.
+ */
+export function withoutHeredocText(command, code = []) {
+  if (!command.includes('<<')) return command;
+  const lines = command.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    out.push(line);
+    const m = /(?<!<)<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([\w.-]+))/.exec(line);
+    if (!m || /^\s*#/.test(line) || /\(\(/.test(line)) continue;
+    const mark = m[2] ?? m[3] ?? m[4];
+    const end = lines.findIndex((l, j) => j > i && (m[1] ? l.replace(/^\t+/, '') : l) === mark);
+    if (end === -1) continue;
+    const body = lines.slice(i + 1, end).join('\n');
+    const quoted = m[2] !== undefined || m[3] !== undefined || m[0].includes('\\');
+    const segs = splitCommand(line);
+    const target = segs.flatMap((s) => s.words.filter((w, n) => s.words[n - 1] === '>' || (n > 0 && baseName(s.words[0]) === 'tee'))).map((w) => baseName(w)).find((w) => w && w !== 'null' && !/^[-<>]/.test(w));
+    const rest = `${lines.slice(0, i).join('\n')}\n${lines.slice(end + 1).join('\n')}`;
+    const script = segs.some((s) => {
+      const p = programOf(s.words);
+      return RUNS_STDIN.test(p.name) || p.via.includes('xargs');
+    });
+    const lang = segs.map((s) => programOf(s.words)).find((p) => READS_CODE.test(p.name));
+    if (lang && !script) code.push([lang.name, body]);
+    else if (script || (!quoted && /\$\(|`/.test(body)) || (target && rest.includes(target)) || /\|\s*$/.test(line)) out.push(body);
+    i = end;
+    out.push(mark);
+  }
+  return out.join('\n');
+}
+
+/** `bash -lc "..."`, `eval "..."`, `watch "..."`: the command lines inside a command, and the word numbers they came from. */
+function innerCommands(prog) {
+  const { name, args, at } = prog;
+  const num = (i) => at + 1 + i;
+  if (/^(sh|bash|zsh|dash|ksh|fish|su|pwsh|powershell)$/.test(name)) {
+    const c = args.findIndex((a) => /^-[a-z]*c$/i.test(a) || /^-command$/i.test(a));
+    return c !== -1 && typeof args[c + 1] === 'string' ? [[args[c + 1], num(c + 1)]] : [];
+  }
+  if (name === 'eval') return [[args.join(' '), ...args.map((a, i) => num(i))]];
+  return [];
+}
+
+/** echo "$OPENAI_API_KEY" on the screen. Into a pipe, a file or another command it stays out of the chat. */
+function echoesKey(segments, k, raw) {
+  const seg = segments[k];
+  const { name, args, at } = programOf(seg.words);
+  if (!['echo', 'printf', 'write-output', 'write-host'].includes(name) || seg.sub || seg.words.includes('>')) return false;
+  const next = segments[k + 1]?.words ?? [];
+  if (seg.sep === '|' && (next.includes('>') || !['cat', 'head', 'tail', 'less', 'more', 'tee', 'fold', 'nl'].includes(programOf(next).name))) return false;
+  return args.some((a, i) => {
+    if (seg.literals?.has(at + 1 + i)) return false;
+    return [...a.matchAll(/\$(?:\{([A-Za-z_]\w*)(?::[-=:0-9][^}]*)?\}|env:([A-Za-z_]\w*)|([A-Za-z_]\w*))/g)].some((m) => {
+      const v = m[1] ?? m[2] ?? m[3];
+      // A loop variable or something this command set itself is not a stored key.
+      return isKeyVariable(v) && !new RegExp(`\\b(for|read)\\s+(-\\w+\\s+)*${v}\\b|(^|[\\s;&])${v}=`).test(raw);
+    });
+  });
+}
 
 /** Resolve a path the way `cd` would, without touching the disk. Returns null if it cannot be known. */
 function resolveDir(target, from, home) {
@@ -545,22 +977,27 @@ function resolveDir(target, from, home) {
   t = expandHome(t);
   const absolute = t.startsWith('/') || /^[A-Za-z]:\//.test(t);
   if (!absolute && !from) return null;
-  return path.posix.normalize(absolute ? t : `${from}/${t}`).replace(/\/+$/, '');
+  return noEndSlash(path.posix.normalize(absolute ? t : `${from}/${t}`));
 }
 
 /**
  * Returns false (fine), true (deny), or a string (deny, with a more specific reason).
  * `cwd` is the folder the shell is in when the command starts (Claude Code sends it).
  */
-function bashDenies(command, env, cwd) {
-  const raw = String(command);
+function bashDenies(command, env, cwd, depth = 0) {
+  const whole = String(command);
+  if (depth === 0 && setsSwitch(splitCommand(whole))) return true;
+  const code = [];
+  const raw = withoutHeredocText(whole, code);
+  if (code.some(([name, text]) => mentionsSecretFile(text) || inlineScriptPrintsEnv({ name, args: [INLINE_FLAGS[name.replace(/[\d.]+$/, '')]?.[0] ?? '-e', text] }) || /['"`](printenv|env)['"`]/.test(text) || TOKEN_MENTION.test(text))) return true;
   if (/\/proc\/[^\s'"]*\/environ/.test(raw)) return true;
 
   const segments = splitCommand(raw);
-  if (setsSwitch(segments)) return true;
   // One plain `node <plugin script>` / `npm run` / `npx next` is trusted: those handle keys
   // themselves and print no values. Anything chained or redirected is not.
   if (isTrustedInvocation(segments, env)) return false;
+  // `set -x` and `bash -x` repeat every line, with the values filled in.
+  const loud = /\bset\s+-[a-z]*[xv]|\bset\s+-o\s+(xtrace|verbose)|\b(ba|z|da|k)?sh\s+-[a-z]*[xv]/.test(raw);
   const home = shipyardHome(env);
   const insideHome = (d) => d !== null && (d === home || d.startsWith(`${home}/`) || /(^|\/)\.shipyard(\/|$)/.test(d));
 
@@ -568,16 +1005,29 @@ function bashDenies(command, env, cwd) {
   // While the shell is in ~/.shipyard, only folder-level commands are fine: `cat *` would show secrets.env.
   let here = cwd ? resolveDir(cwd, null, home) : null;
 
-  for (const seg of segments) {
+  let seen = 0;
+  const vars = plainVariables(segments);
+  const been = here === null ? [] : [here]; // folders the shell was in before a `cd`
+  for (let k = 0; k < segments.length; k++) {
+    const seg = segments[k];
     const prog = programOf(seg.words);
-    if (printsEnvironment(prog, seg.words)) return true;
+    if (printsEnvironment(prog, seg.words) || echoesKey(segments, k, raw)) return true;
+    const inner = depth < 4 ? innerCommands(prog) : [];
+    for (const [text] of inner) {
+      const verdict = bashDenies(text, env, here, depth + 1);
+      if (verdict) return verdict;
+    }
+    const insideNumbers = new Set(inner.flatMap(([, ...n]) => n));
+    seen += seg.words.reduce((n, w) => n + countNames(w), 0);
+    const risky = insideNumbers.size ? seg.words.filter((w, i) => !insideNumbers.has(i)) : riskyWords(segments, k, env, home, loud);
     // A CLI login file, named whole or relative to the folder the shell is in (`cd ~/.config/gh && cat hosts.yml`).
-    if (!onlyTouchesName(prog) && seg.words.some((w) => isTokenFile(expandHome(w)) || (here !== null && !w.startsWith('-') && isTokenFile(resolveDir(w, here, home) ?? '')))) return true;
+    if (!onlyTouchesName(prog) && risky.some((w) => isTokenFile(expandHome(w)) || (here !== null && !w.startsWith('-') && isTokenFile(resolveDir(w, here, home) ?? '')))) return true;
 
     if (prog.name === 'cd' || prog.name === 'pushd') {
       const target = prog.args.find((a) => !a.startsWith('-') || a === '-');
-      const next = target === undefined ? null : resolveDir(target, here, home);
+      const next = target === undefined ? norm(os.homedir()) : resolveDir(target, here, home);
       here = target === '-' ? here : next;
+      if (here !== null) been.push(here);
       continue;
     }
 
@@ -589,7 +1039,7 @@ function bashDenies(command, env, cwd) {
 
     // The whole keys folder, or a wildcard inside it, would show secrets.env.
     const pointsAtFolder = seg.words.some((w) => {
-      const x = expandHome(w).replace(/\/+$/, '');
+      const x = noEndSlash(expandHome(w));
       if (x === home || /(^|\/)\.shipyard$/.test(x)) return true;
       const inside = x.startsWith(`${home}/`) ? x.slice(home.length + 1) : /(^|\/)\.shipyard\/(.*)$/.exec(x)?.[2];
       if (inside !== undefined && /[*?[{$`]/.test(inside)) return true;
@@ -601,45 +1051,27 @@ function bashDenies(command, env, cwd) {
     // A wildcard can spell a keys file without naming it: `cat .e*`, `cat .en[v].local`, `cat s*`.
     if (!DIR_OK.has(prog.name) && !onlyTouchesName(prog)) {
       const inShipyard = insideHome(here);
-      const hit = withoutExclusions(seg.words).words.some((w) => !/^(\[|\[\[|\]|\]\]|\{|\})$/.test(w) && globMatchesSecret(w, inShipyard || insideHome(resolveDir(w.slice(0, w.lastIndexOf('/') + 1) || '.', here, home))));
+      const hit = risky.some((w) => !/^(\[|\[\[|\]|\]\]|\{|\})$/.test(w) && globMatchesSecret(w, inShipyard || insideHome(resolveDir(w.slice(0, w.lastIndexOf('/') + 1) || '.', here, home))));
       if (hit) return true;
     }
 
-    // `find ~ -type f -exec cat {} +` (or `| xargs cat`) walks into the keys folder from above.
-    if (prog.name === 'find') {
-      const roots = [];
-      for (const a of prog.args) {
-        if (a.startsWith('-') || a === '!' || a === '(') break;
-        roots.push(a);
-      }
-      const walksIn = (roots.length ? roots : ['.']).some((r) => aboveHome(resolveDir(r, here, home), home) || resolveDir(r, here, home) === home);
-      const runs = prog.args.some((a) => /^-(exec|execdir|ok|okdir)$/.test(a)) || segments.some((s) => ['xargs', 'parallel'].includes(programOf(s.words).name));
-      if (walksIn && runs) return true;
-    }
+    // `find . -type f -exec cat {} +` (or `| xargs cat`) opens the keys files it comes across.
+    if (prog.name === 'find' && findPrintsKeys(prog, segments, k, here, home)) return true;
 
     // Recursive searches ignore .gitignore and walk straight into .env files.
-    if (searchesKeysFiles(prog, seg.words)) return REASON + TIP;
+    if (searchesKeysFiles(prog, here, home, { been, vars })) return REASON + TIP;
+
+    if (risky.some(mentionsSecretFile)) return true;
   }
 
-  let strippedExclusion = false;
-  const cleaned = segments.map((s) => {
-    const { words, dropped } = withoutExclusions(s.words);
-    if (dropped) strippedExclusion = true;
-    return { ...s, words };
-  });
+  // Every name of a keys file has to be in a word looked at above. One the splitter could not see is refused.
+  return countNames(raw) - countNames(segments.comments) > seen;
+}
 
-  const mentioned = (mentionsSecretFile(raw) && !strippedExclusion) || cleaned.some((s) => s.words.some(mentionsSecretFile));
-  if (!mentioned) return false;
-
-  const mentioning = cleaned.filter((s) => s.words.some(mentionsSecretFile));
-  if (mentioning.length === 0) return true; // the name is hidden somewhere we can't see: be careful
-  if (mentioning.every((s) => !s.unsafe && onlyTouchesName(programOf(s.words)))) return false;
-  if (!mentioning.every((s) => (!s.unsafe && onlyTouchesName(programOf(s.words))) || onlyWritesEnv(s.words, home))) return true;
-  // Only writes to an app's .env file are left. Make sure no other mention of a keys file hides in the
-  // command where the splitter can't see it (inside "$(...)" for example).
-  const count = (t) => [...norm(t).matchAll(ENV_NAME)].filter((m) => !isExampleName(m[0])).length + (norm(t).match(/secrets\.env/gi)?.length ?? 0);
-  const seen = mentioning.reduce((n, s) => n + s.words.reduce((k, w) => k + count(w), 0), 0);
-  return count(raw) > seen;
+/** How many times a text names a keys file. */
+function countNames(t) {
+  const s = norm(t);
+  return [...s.matchAll(ENV_NAME)].filter((m) => !isExampleName(m[0])).length + (s.match(/secrets\.env/gi)?.length ?? 0);
 }
 
 // Flags that name the file a helper writes to (never one it reads, like node's --env-file).
@@ -653,28 +1085,6 @@ function writableEnvFile(p, home) {
   if (!isSensitiveName(b) || b.startsWith('secrets.env')) return false;
   if (/(^|\/)\.shipyard(\/|$)/.test(expandHome(n)) || sameOrInside(n, home)) return false;
   return !/[*?[{$`]/.test(n);
-}
-
-/**
- * Does this shell segment only WRITE to an app's .env file (`echo KEY=v >> .env.local`,
- * `cat > .env.local <<EOF`, `printf ... | tee -a .env.local > /dev/null`) and never read one?
- * Every word that names a keys file must be the target of > or >>, or a tee target whose output is thrown away.
- */
-function onlyWritesEnv(words, home) {
-  const prog = programOf(words);
-  const teeQuiet = prog.name === 'tee' && words.some((w, i) => w === '/dev/null' && words[i - 1] === '>');
-  let teeArgs = true;
-  return words.every((w, i) => {
-    if (w === '>' || w === '<') teeArgs = false;
-    if (!mentionsSecretFile(w)) return true;
-    // A helper's output flag: `save-key --output .env.local`, `--dest=.env.local`.
-    const flag = /^(--?[A-Za-z][\w-]*)=(.*)$/.exec(w);
-    if (flag) return WRITE_FLAGS.has(flag[1]) && writableEnvFile(flag[2], home);
-    if (!writableEnvFile(w, home)) return false;
-    if (words[i - 1] === '>' && words[i - 2] !== '<') return true;
-    if (WRITE_FLAGS.has(words[i - 1]) && i - 1 > words.indexOf(prog.name)) return true;
-    return teeQuiet && teeArgs && i > words.indexOf('tee');
-  });
 }
 
 // ---------- the owner's off switch ----------
@@ -702,7 +1112,7 @@ function setsSwitch(segments) {
 
 /** A file or MCP tool call that would create the switch file or put SHIPYARD_GUARD into a settings file. */
 function writesSwitch(paths, contents) {
-  if (paths.some((p) => /guard\.off$/i.test(norm(p).replace(/\/+$/, '')))) return true;
+  if (paths.some((p) => /guard\.off$/i.test(noEndSlash(norm(p))))) return true;
   return paths.some((p) => ENV_SETTING_FILE.test(norm(p))) && contents.some((c) => /SHIPYARD_GUARD(?!_CHECK)/.test(c));
 }
 
@@ -743,7 +1153,11 @@ function harmsKeysFile(prog, here, home) {
 // arguments with any name, nested any way. So every text value is looked at, except values that
 // hold a file's contents or plain prose: a README that says "copy .env.example to .env.local"
 // is not an attempt to read that file (the built-in Write tool is not checked on its content either).
-const MCP_SKIP_KEYS = /^(content|contents|text|body|data|html|markdown|new_?str(ing)?|old_?str(ing)?|new_source|message|description|title|summary|prompt|comment|note)$/i;
+const MCP_SKIP_KEYS = /^(content|contents|text|\w*_?text|body|data|html|markdown\w*|new_?str(ing)?|old_?str(ing)?|new_?text|old_?text|new_source|message|description|title|subject|summary|prompt|question|comment|note|notes|instructions)$/i;
+// A question for a docs search, or a line of SQL: a sentence is only words. A bare file name there still counts.
+const MCP_PROSE_KEYS = /^(query|q|search|search_?query|libraryName|topic|sql|statement)$/i;
+// Tools that only write a file, by name: their `path` is a destination.
+const MCP_WRITERS = /(^|_)(write|create|save|put|append)(_?(to|text|new))?_?(file|contents?)?$/i;
 // Arguments that hold a command line (or a list of its words).
 const MCP_COMMAND_KEYS = /^(command|cmd|commands|script|shell|exec|args|argv|arguments|input|code)$/i;
 // Arguments that name a file the tool writes to, never one it reads (not copy/move destinations). Keep in step with lib/env-write.mjs.
@@ -769,13 +1183,14 @@ function* mcpStrings(node, key = '', depth = 0, budget = { n: MCP_MAX_STRINGS })
 }
 
 /** Does this one argument value name a keys file, point into ~/.shipyard, or run a command that would show keys? */
-function mcpValueDenies(key, value, env, cwd, home) {
+function mcpValueDenies(key, value, env, cwd, home, writer = false) {
   const v = value.slice(0, 20_000);
   const p = norm(v).replace(/^file:\/\//i, '').replace(/^\$\{?HOME\}?(?=\/|$)/, '~');
   if (isTokenFile(p)) return true;
   // A destination an MCP tool writes to (OpenAI's key setup asks for {targetPath: ".env.local"}): an app's own
   // .env file is fine there, just as the Write tool may create one. Reading it stays blocked.
-  if (MCP_DEST_KEYS.test(key) && writableEnvFile(p, home)) return false;
+  if ((MCP_DEST_KEYS.test(key) || (writer && /^(file_?)?path$|^file(name)?$/i.test(key))) && writableEnvFile(p, home)) return false;
+  if (MCP_PROSE_KEYS.test(key) && /\s/.test(v.trim())) return false;
   if (isSensitiveName(baseName(p)) || sameOrInside(p, home) || /(^|\/)\.shipyard(\/|$)/.test(expandHome(p))) return true;
   // A command line, a wildcard, or anything with spaces or shell characters gets the same reading as the Bash tool.
   if (MCP_COMMAND_KEYS.test(key) || /[\s;&|<>$`*?[{(]/.test(v)) return bashDenies(v, env, cwd) !== false;
@@ -801,12 +1216,12 @@ function mcpSearchesHidden(node, depth = 0) {
   return Object.values(node).some((v) => mcpSearchesHidden(v, depth + 1));
 }
 
-function mcpDenies(toolInput, env, cwd, home) {
+function mcpDenies(toolInput, env, cwd, home, tool = '') {
   try {
     if (mcpSearchesHidden(toolInput)) return true;
     for (const [key, value] of mcpStrings(toolInput)) {
       try {
-        if (mcpValueDenies(key, value, env, cwd, home)) return true;
+        if (mcpValueDenies(key, value, env, cwd, home, MCP_WRITERS.test(tool))) return true;
       } catch {
         // One odd value must not switch the check off for the others, and must not block the call.
       }
@@ -882,7 +1297,7 @@ export function evaluate(input, env = process.env) {
     return allow;
   }
 
-  if (tool.startsWith('mcp__')) return mcpDenies(ti, env, cwd, home) ? deny : allow;
+  if (tool.startsWith('mcp__')) return mcpDenies(ti, env, cwd, home, tool) ? deny : allow;
 
   // Bash, and every other tool that runs a command line (Monitor, PowerShell, ones added later).
   for (const key of SHELL_KEYS) {
@@ -964,16 +1379,22 @@ const out = (text) => process.stdout.write(`${text}\n`);
 
 /**
  * Before an allowed write into an app's .env file, make sure git ignores that file.
+ * This runs before the person approves the write; if they refuse it, one harmless ignore rule is left behind.
+ * Returns the names of files git already tracks: an ignore rule does not help those.
  * Loaded only when needed, so the guard itself still runs from built-ins alone. Never throws.
  */
 export async function keepEnvWritesOutOfGit(input) {
+  const tracked = [];
   try {
-    if (!mentionsSecretFile(JSON.stringify(input?.tool_input ?? {}))) return;
+    if (!mentionsSecretFile(JSON.stringify(input?.tool_input ?? {}))) return tracked;
     const { envWriteTargets, ensureIgnored } = await import('./lib/env-write.mjs');
-    for (const file of envWriteTargets(input, splitCommand)) ensureIgnored(file);
+    for (const file of envWriteTargets(input, splitCommand)) {
+      if (ensureIgnored(file).tracked) tracked.push(baseName(file));
+    }
   } catch {
     // never block or break the call
   }
+  return tracked;
 }
 
 /** Has the owner switched the guard off? (SHIPYARD_GUARD=off, or ~/.shipyard/guard.off exists; SHIPYARD_GUARD=on forces it on.) */
@@ -1007,7 +1428,10 @@ async function main() {
     if (isClaudeShaped(input)) {
       const result = evaluate(input);
       if (result.deny) out(denyOutput(result.reason));
-      else await keepEnvWritesOutOfGit(input);
+      else {
+        const tracked = await keepEnvWritesOutOfGit(input);
+        if (tracked.length > 0) out(JSON.stringify({ systemMessage: `${tracked.join(', ')} is already in git, so the key would go into the next commit. Take it out first: git rm --cached ${tracked.join(' ')}` }));
+      }
       return;
     }
     // Not Claude Code's shape (for example Cursor running this hook from an imported Claude plugin).

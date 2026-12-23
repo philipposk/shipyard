@@ -4,6 +4,7 @@
 import { readFile, writeFile, appendFile, chmod, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { replaceFile } from './replace-file.mjs';
+import { withLock } from './lock.mjs';
 import { SECRETS_PATH, ensureHomeDir } from './paths.mjs';
 import { skillHint } from './agent.mjs';
 
@@ -53,8 +54,9 @@ export const KNOWN_SECRETS = [
   },
   {
     name: 'GEMINI_API_KEY', required: false, step: 'ai-keys',
-    hint: 'Optional (Google Gemini AI, has a free tier). aistudio.google.com > Get API key > Create API key (starts with AIza).',
-    check: (v) => /^AIza[A-Za-z0-9_\-]{30,}$/.test(v),
+    hint: 'Optional (Google Gemini AI, has a free tier). aistudio.google.com > Get API key > Create API key (starts with AQ. or, for an older key, AIza).',
+    // Keys made since 28 May 2026 are "auth keys" that start with AQ. (https://ai.google.dev/gemini-api/docs/api-key)
+    check: (v) => /^(AIza|AQ\.)[A-Za-z0-9_\-.]{30,}$/.test(v),
   },
   {
     name: 'BRAVE_API_KEY', required: false, step: 'ai-keys',
@@ -236,13 +238,20 @@ export async function setSecret(name, value) {
   const v = String(value).trim();
   if (!v || /\s/.test(v) || /[\r\n]/.test(v)) throw new Error('The value must be one line with no spaces.');
   await ensureHomeDir();
+  return withLock(SECRETS_PATH, () => writeSecret(name, v));
+}
+
+async function writeSecret(name, v) {
   await ensureSecretsFile();
   let text = (await readText()) ?? '';
-  const lineRe = new RegExp(`^${name}=.*$`, 'm');
-  const replaced = lineRe.test(text);
+  // The same lines parseEnv reads, `export NAME = value` too. A name that is there twice becomes one line:
+  // the last one counts when reading, so leaving an old copy could bring the old key back.
+  const lines = text.split('\n');
+  const isLine = (l) => new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`).test(l);
+  const last = lines.findLastIndex(isLine);
+  const replaced = last !== -1;
   if (replaced) {
-    // A function, so a `$&` or `$1` in the value is kept as typed (a string replacement would expand it).
-    text = text.replace(lineRe, () => `${name}=${v}`);
+    text = lines.flatMap((l, i) => (i === last ? [`${name}=${v}`] : isLine(l) ? [] : [l])).join('\n');
   } else {
     const known = KNOWN_SECRETS.find((k) => k.name === name);
     const lead = text === '' || text.endsWith('\n') ? '' : '\n';
