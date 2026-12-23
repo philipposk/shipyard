@@ -11,7 +11,8 @@ function findBin() {
     if (!existsSync(root)) continue;
     for (const v of readdirSync(root).sort().reverse()) {
       const bin = path.join(root, v, 'bin');
-      if (existsSync(path.join(bin, 'initdb')) && existsSync(path.join(bin, 'psql'))) return bin;
+      // Homebrew's libpq has initdb and psql but not the server itself.
+      if (['initdb', 'pg_ctl', 'psql', 'postgres'].every((f) => existsSync(path.join(bin, f)))) return bin;
     }
   }
   return null;
@@ -37,7 +38,7 @@ grant usage on schema public, auth to anon, authenticated, service_role;`;
 /** Starts one server. Returns { database(name) -> { sql(text), rows(text) }, stop() }. */
 export function startPostgres() {
   const user = asUser();
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'pg-'));
+  const dir = mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'pg-')); // a Mac's own temp path is too long for a socket
   if (user.uid) chownSync(dir, user.uid, user.gid);
   chmodSync(dir, 0o755);
   const data = path.join(dir, 'data');
@@ -45,7 +46,7 @@ export function startPostgres() {
   mkdirSync(sock);
   if (user.uid) chownSync(sock, user.uid, user.gid);
   const call = (cmd, args, input) => {
-    const r = spawnSync(path.join(BIN, cmd), args, { ...user, encoding: 'utf8', input, cwd: dir, env: { PATH: process.env.PATH, LC_ALL: 'C.UTF-8', HOME: dir }, maxBuffer: 1 << 28 });
+    const r = spawnSync(path.join(BIN, cmd), args, { ...user, encoding: 'utf8', input, cwd: dir, env: { PATH: process.env.PATH, LC_ALL: process.platform === 'darwin' ? 'C' : 'C.UTF-8', HOME: dir }, maxBuffer: 1 << 28 });
     if (r.status !== 0) throw new Error((r.stderr || r.error?.message || r.stdout || 'failed').trim());
     return r.stdout;
   };
