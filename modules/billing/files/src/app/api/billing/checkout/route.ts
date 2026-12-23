@@ -7,7 +7,7 @@ import { planById } from "@/lib/billing/plans";
 import { getOrCreateCustomer } from "@/lib/billing/customers";
 import { getPlan, isPaidPlan } from "@/lib/billing/entitlement";
 import { isOtherApp } from "@/lib/billing/account.mjs";
-import { checkoutIdempotencyKey, hasLiveSubscription, isMissingTermsUrlError, sortOpenCheckouts, termsConsent } from "@/lib/billing/checkout-core.mjs";
+import { checkoutIdempotencyKey, hasLiveSubscription, isMissingTermsUrlError, sortOpenCheckouts, termsConsent, isPhoneAppAgent } from "@/lib/billing/checkout-core.mjs";
 
 export const runtime = "nodejs";
 
@@ -19,6 +19,10 @@ export async function POST(request: Request) {
   if (!billingEnabled()) return NextResponse.json({ error: "Payments are not switched on yet." }, { status: 503 });
   if (!isSameOrigin(request.headers, request.url, SITE_URL)) {
     return NextResponse.json({ error: "This request did not come from the app." }, { status: 403 });
+  }
+
+  if (isPhoneAppAgent(request.headers.get("user-agent"))) {
+    return NextResponse.json({ error: "Plans are not sold in the phone app." }, { status: 403 });
   }
 
   const body = await request.json().catch(() => null);

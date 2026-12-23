@@ -23,7 +23,7 @@ export function BottomNav({ className = "bottom-nav", activeHref }: BottomNavPro
 
   return (
     <nav className={className} aria-label="Main">
-      <div style={{ gridTemplateColumns: `repeat(${NAV_ITEMS.length}, 1fr)` }}>
+      <div>
         {NAV_ITEMS.map((item) => {
           const active = isActivePath(current, item.href);
           return (

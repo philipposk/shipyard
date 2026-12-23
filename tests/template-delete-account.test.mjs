@@ -144,7 +144,7 @@ test('the app wires it up: the wrapper never calls deleteUser, the route reports
 });
 
 test('every module that stores personal data adds its tables to ACCOUNT_DATA_TABLES', async () => {
-  for (const [mod, tables] of [['billing', ['billing_customers', 'subscriptions']], ['newsletter', ['newsletter_subscribers']], ['errors', ['error_log']]]) {
+  for (const [mod, tables] of [['billing', ['billing_customers', 'subscriptions']], ['newsletter', ['newsletter_deliveries', 'newsletter_subscribers']], ['errors', ['error_log']]]) {
     const manifest = JSON.parse(await readFile(path.join(TEMPLATE, '..', 'modules', mod, 'module.json'), 'utf8'));
     const entries = manifest.patches.filter((p) => p.array === 'ACCOUNT_DATA_TABLES');
     assert.deepEqual(entries.map((p) => p.entry).sort(), tables.map((t) => `{ table: "${t}", column: "user_id" }`).sort(), mod);

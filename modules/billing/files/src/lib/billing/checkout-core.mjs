@@ -112,3 +112,11 @@ export function paymentOfInvoice(invoice) {
   const intent = id(invoice?.payment_intent);
   return intent ? { payment_intent: intent } : null;
 }
+
+/**
+ * Apple and Google want digital plans inside their apps to be sold through the store. Until an app does that, the
+ * phone app shows no prices and starts no payment. The name is set in mobile/capacitor.config.json (appendUserAgent).
+ */
+export function isPhoneAppAgent(userAgent) {
+  return /\bShipyardPhoneApp\b/.test(userAgent ?? "");
+}

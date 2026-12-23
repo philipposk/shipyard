@@ -15,7 +15,7 @@ export async function NewsletterSettings() {
   const { data: login } = await supabase.auth.getUser();
   const admin = await getIsAdmin();
   const subscribed = data?.status === "subscribed";
-  const canSubscribe = emailIsProven({ signupMode: SIGNUP_MODE, identities: login.user?.identities });
+  const canSubscribe = emailIsProven({ signupMode: SIGNUP_MODE, user: login.user });
 
   return (
     <section className="card card-pad space-y-4" aria-labelledby="newsletter-heading">
@@ -23,7 +23,7 @@ export async function NewsletterSettings() {
       {canSubscribe || subscribed ? (
         <NewsletterToggle initial={subscribed} />
       ) : (
-        <p className="muted">Email updates are not open yet. They start once sign-ups need a confirmed email address.</p>
+        <p className="muted">Email updates are not open for your account yet, because the address was never confirmed by email.</p>
       )}
       {admin && (
         <Link href="/admin/newsletter" className="btn btn-secondary">

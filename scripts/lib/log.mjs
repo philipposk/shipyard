@@ -2,6 +2,11 @@
 // All human lines go to stdout so a student (and Claude) sees them in order.
 // Scripts running with --json should call setQuiet(true) and print only json().
 
+// `script | head` closes the pipe early. The work goes on, only the printing stops.
+process.stdout.on('error', (err) => {
+  if (err.code !== 'EPIPE') throw err;
+});
+
 let quiet = false;
 const useColor = () => process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code, text) => (useColor() ? `\x1b[${code}m${text}\x1b[0m` : text);

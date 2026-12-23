@@ -41,8 +41,9 @@ export const viewport: Viewport = {
 // Runs before the page paints, so there is no flash of the wrong theme.
 // localStorage "theme" is "light", "dark" or "system" (follow the phone or computer setting).
 // When nothing is saved yet, the app's default look from src/lib/theme.ts is used.
+// Inside the iPhone or Android app it sets data-phone-app, which hides links to the prices (globals.css).
 // It also colours the browser's own bar (theme-color) like the page. ThemeToggle keeps both in step afterwards.
-const themeScript = `(function(){try{var t=localStorage.getItem('theme')||'${DEFAULT_THEME}';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=document.createElement('meta');m.name='theme-color';m.content=d?'${THEME_COLORS.dark}':'${THEME_COLORS.light}';document.head.appendChild(m);}catch(e){}})();`;
+const themeScript = `(function(){try{var t=localStorage.getItem('theme')||'${DEFAULT_THEME}';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=document.createElement('meta');m.name='theme-color';m.content=d?'${THEME_COLORS.dark}':'${THEME_COLORS.light}';document.head.appendChild(m);if(/\\bShipyardPhoneApp\\b/.test(navigator.userAgent))document.documentElement.setAttribute('data-phone-app','');}catch(e){}})();`;
 
 // "<" is escaped so text from the app description can never close the script tag.
 const jsonLd = JSON.stringify({

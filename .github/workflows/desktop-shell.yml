@@ -1,0 +1,39 @@
+# What this does: when the desktop shell changes, GitHub makes a small sample desktop app on a Mac, checks its signature
+# and starts it. Only a Mac can show that the app really opens there.
+name: Desktop shell
+
+on:
+  pull_request:
+    paths: ["shells/desktop/**", "shells/versions.json", "scripts/shells/**", ".github/workflows/desktop-shell.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Make a sample desktop app
+        run: node tests/make-desktop-sample.mjs "$RUNNER_TEMP/sample"
+      - name: Build it
+        working-directory: ${{ runner.temp }}/sample/desktop
+        run: npm install --no-audit --no-fund && npx electron-builder --mac dir --arm64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Check the signature and start it
+        working-directory: ${{ runner.temp }}/sample/desktop
+        run: |
+          app=$(ls -d dist/mac-arm64/*.app)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          "$app/Contents/MacOS/$(basename "$app" .app)" & pid=$!
+          sleep 10
+          kill -0 "$pid" || { echo "The app closed right after it started."; exit 1; }
+          kill "$pid"

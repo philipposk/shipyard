@@ -44,7 +44,7 @@ const readIn = (appDir) => (rel) => readFile(path.join(appDir, ...rel.split("/")
 test("errors alone: files, database file, public routes, admin menu, Health page and Health check", async () => {
   const appDir = await makeApp("shop-errors", "sidebar");
   const dry = await core.planAddModule({ appDir, name: "errors" }, { modulesDir: MODULES });
-  assert.equal(dry.files.create.length, 16);
+  assert.equal(dry.files.create.length, 18);
   // The two simple crash pages every app starts with make way for the ones that also report the problem.
   assert.deepEqual(dry.files.overwrite, ["src/app/error.tsx", "src/app/global-error.tsx"]);
   await add(appDir, "errors");
@@ -106,7 +106,7 @@ test("errors together with billing and newsletter, in both orders", async () => 
     const read = readIn(appDir);
     assert.deepEqual(JSON.parse(await read(".shipyard-app.json")).modules, order);
     const migrations = (await readdir(path.join(appDir, "supabase", "migrations"))).sort();
-    assert.deepEqual(migrations.slice(-4), order.flatMap((n) => ({ errors: ["error_log"], billing: ["billing", "billing_modes"] })[n] ?? [n]).map((n, i) => `${String(5 + i).padStart(4, "0")}_${n}.sql`));
+    assert.deepEqual(migrations.slice(-5), order.flatMap((n) => ({ errors: ["error_log"], billing: ["billing", "billing_modes"], newsletter: ["newsletter", "newsletter_deliveries"] })[n]).map((n, i) => `${String(5 + i).padStart(4, "0")}_${n}.sql`));
     const checks = await read("src/lib/health/checks.ts");
     for (const name of ["errorsHealthChecks", "billingHealthChecks", "newsletterHealthChecks"]) assert.ok(checks.includes(`...${name}`), name);
     const iso = JSON.parse(await read("supabase/isolation.json")).map((e) => e.table);

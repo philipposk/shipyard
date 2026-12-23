@@ -6,6 +6,7 @@ import { describeSubscription, formatPrice, intervalLabel } from "@/lib/billing/
 import { billingEnabled, isLiveMode } from "@/lib/billing/stripe";
 import { rowIsForMode } from "@/lib/billing/account.mjs";
 import { withinWithdrawalWindow } from "@/lib/billing/checkout-core.mjs";
+import { inPhoneApp } from "@/lib/billing/phone-app";
 import { PortalButton } from "./PortalButton";
 import { WithdrawButton } from "./WithdrawButton";
 import { RefreshWhilePending } from "./RefreshWhilePending";
@@ -37,6 +38,7 @@ export async function BillingSection({ justPaid = false }: { justPaid?: boolean 
   const subscription = subscriptionRow && rowIsForMode(subscriptionRow, isLiveMode()) ? subscriptionRow : null;
   const customer = customerRow && rowIsForMode(customerRow, isLiveMode()) ? customerRow : null;
   const info = describeSubscription(subscription, PLANS);
+  const phoneApp = await inPhoneApp();
   const enabled = billingEnabled();
   const canWithdraw = !subscription?.started_at || withinWithdrawalWindow(Date.parse(subscription.started_at) / 1000);
 
@@ -45,6 +47,7 @@ export async function BillingSection({ justPaid = false }: { justPaid?: boolean 
   else if (!info.paid) line = justPaid ? "Payment received. Your plan is being set up." : "You are on the free plan.";
   else if (info.pastDue) line = "The last payment did not go through. Update your card with Manage billing.";
   else if (info.cancelsAtPeriodEnd && info.periodEnd) line = `Your plan ends on ${longDate(info.periodEnd)}. You keep it until then.`;
+  else if (phoneApp) line = "Your plan is active.";
   else if (info.periodEnd) line = `Renews on ${longDate(info.periodEnd)} at ${formatPrice(info.plan)} a ${intervalLabel(info.plan)}.`;
   else line = "Your plan is active.";
 
@@ -57,8 +60,8 @@ export async function BillingSection({ justPaid = false }: { justPaid?: boolean 
         <p className="muted">{line}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {customer?.stripe_customer_id && enabled && <PortalButton />}
-        {!info.paid && enabled && (
+        {customer?.stripe_customer_id && enabled && !phoneApp && <PortalButton />}
+        {!info.paid && enabled && !phoneApp && (
           <Link href="/pricing" className="btn btn-primary">
             See plans
           </Link>

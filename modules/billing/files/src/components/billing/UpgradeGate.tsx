@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getSessionUser } from "@/lib/session";
+import { inPhoneApp } from "@/lib/billing/phone-app";
 import { getPlan, isPaidPlan } from "@/lib/billing/entitlement";
 
 /**
@@ -20,13 +21,16 @@ export async function UpgradeGate({ title, children }: { title: string; children
     );
   }
   if (plan && isPaidPlan(plan)) return <>{children}</>;
+  const phoneApp = await inPhoneApp();
   return (
     <div className="card card-pad space-y-3">
       <h2>{title}</h2>
       <p className="muted">This is part of the paid plan.</p>
-      <Link href={user ? "/pricing" : "/sign-in?next=/pricing"} className="btn btn-primary">
-        {user ? "See plans" : "Sign in to see plans"}
-      </Link>
+      {!phoneApp && (
+        <Link href={user ? "/pricing" : "/sign-in?next=/pricing"} className="btn btn-primary">
+          {user ? "See plans" : "Sign in to see plans"}
+        </Link>
+      )}
     </div>
   );
 }

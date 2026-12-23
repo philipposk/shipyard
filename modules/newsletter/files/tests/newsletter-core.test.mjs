@@ -124,11 +124,13 @@ test("health results are plain and never show values", () => {
 });
 
 test("a yes only counts when the email address is proven to be theirs", () => {
-  assert.equal(emailIsProven({ signupMode: "verified", identities: [{ provider: "email" }] }), true);
-  assert.equal(emailIsProven({ signupMode: "starter", identities: [{ provider: "email" }] }), false, "starter accounts never proved their address");
-  assert.equal(emailIsProven({ signupMode: "starter", identities: [] }), false);
-  assert.equal(emailIsProven({ signupMode: "starter" }), false);
-  assert.equal(emailIsProven({ signupMode: "starter", identities: [{ provider: "email" }, { provider: "google" }] }), true, "Google confirms the address");
+  const opened = { created_at: "2027-01-01T10:00:00Z", email_confirmed_at: "2027-01-01T10:02:00Z" };
+  const byServer = { created_at: "2027-01-01T10:00:00Z", email_confirmed_at: "2027-01-01T10:00:00.2Z" };
+  assert.equal(emailIsProven({ signupMode: "verified", user: opened }), true);
+  assert.equal(emailIsProven({ signupMode: "verified", user: byServer }), false, "an account from before the switch, or from another app, was never confirmed by a person");
+  assert.equal(emailIsProven({ signupMode: "starter", user: opened }), false, "starter accounts never proved their address");
+  assert.equal(emailIsProven({ signupMode: "starter", user: { ...byServer, identities: [{ provider: "email" }, { provider: "google" }] } }), true, "Google confirms the address");
+  assert.equal(emailIsProven({ signupMode: "verified", user: null }), false);
   assert.equal(emailIsProven({}), false);
 });
 

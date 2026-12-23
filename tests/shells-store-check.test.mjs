@@ -201,11 +201,14 @@ test('Xcode and Android projects: the ids and the icon must match the app', asyn
   assert.deepEqual([status(fixed, 'ios-bundle-id'), status(fixed, 'ios-icon'), status(fixed, 'android-id')], ['ok', 'ok', 'ok']);
 });
 
-test('Google sign-in: every piece must be wired, with the Apple 4.8 reminder', async (t) => {
+test('Google sign-in: every piece must be wired, and Apple rule 4.8 blocks until the owner ticks it off', async (t) => {
   const { app, run } = await ready(t, { kinds: ['mobile'], app: { google: true } });
   const good = await run();
   assert.equal(status(good, 'google-return'), 'ok');
-  assert.equal(status(good, 'sign-in-with-apple'), 'warn');
+  assert.equal(status(good, 'sign-in-with-apple'), 'fail');
+  assert.equal(good.ok, false);
+  await edit(app.dir, 'mobile/STORE.md', (t0) => t0.replace('- [ ] Sign in with Apple', '- [x] Sign in with Apple'));
+  assert.equal(status(await run(), 'sign-in-with-apple'), 'ok');
   assert.equal(status(good, 'supabase-redirect'), 'info');
   await edit(app.dir, 'src/app/layout.tsx', (t0) => t0.replace('<NativeAuthReturn />', ''));
   const broken = await run();
@@ -248,9 +251,35 @@ test('the public pages the stores need: a page that does not open fails, a non-h
   assert.match(byId(await run())['page-terms'].message, /not an https address/);
 });
 
-test('billing apps get the Apple in-app purchase warning', async (t) => {
-  const { run } = await ready(t, { kinds: ['mobile'], app: { modules: ['billing'] } });
-  assert.equal(status(await run(), 'apple-iap'), 'warn');
+test('billing apps: the phone app must hide prices, and the in-app purchase question blocks until the owner ticks it off', async (t) => {
+  const { app, run } = await ready(t, { kinds: ['mobile'], app: { modules: ['billing'] } });
+  const first = await run();
+  assert.deepEqual([status(first, 'prices-hidden'), status(first, 'apple-iap')], ['fail', 'fail']);
+  await write(app.dir, 'src/lib/billing/phone-app.ts', '');
+  await edit(app.dir, 'mobile/STORE.md', (t0) => t0.replace('- [ ] Paid plans:', '- [x] Paid plans:'));
+  const second = await run();
+  assert.deepEqual([status(second, 'prices-hidden'), status(second, 'apple-iap')], ['ok', 'ok']);
+});
+
+test('an app made before: the Mac signature, the privacy list and old versions are reported, and add-shell repairs them but keeps the rest', async (t) => {
+  const { app, profile, run } = await ready(t);
+  await editJson(app.dir, 'desktop/package.json', (p) => {
+    delete p.build.mac.identity;
+    return { ...p, version: '1.4.0', devDependencies: { ...p.devDependencies, electron: '44.7.2', extra: '1.0.0' }, build: { ...p.build, mac: { ...p.build.mac, hardenedRuntime: true } } };
+  });
+  await editJson(app.dir, 'mobile/package.json', (p) => ({ ...p, dependencies: { ...p.dependencies, '@capacitor/core': '8.5.3' } }));
+  await edit(app.dir, 'mobile/resources/PrivacyInfo.xcprivacy', (x) => x.replace(/<array>\s*<dict>\s*<key>NSPrivacyCollectedDataType<[\s\S]*?\n\t<\/array>/, '<array/>'));
+  const old = await run();
+  assert.deepEqual(failing(old), ['desktop-mac-signature', 'privacy-manifest']);
+  assert.deepEqual([status(old, 'desktop-version'), status(old, 'capacitor-version')], ['warn', 'warn']);
+
+  for (const kind of ['mobile', 'desktop']) await addShell({ appDir: app.dir, kind, skipSupabase: true }, { profile });
+  const now = await run();
+  assert.deepEqual(failing(now), []);
+  assert.equal(status(now, 'desktop-version'), undefined);
+  const pkg = JSON.parse(await read(app.dir, 'desktop/package.json'));
+  assert.deepEqual([pkg.version, pkg.devDependencies.extra, pkg.build.mac.identity, pkg.build.mac.hardenedRuntime], ['1.4.0', '1.0.0', '-', false]);
+  assert.match(await read(app.dir, 'mobile/resources/PrivacyInfo.xcprivacy'), /NSPrivacyCollectedDataTypeEmailAddress/);
 });
 
 test('fail: the web app has no account deletion (both stores require it)', async (t) => {
@@ -316,4 +345,11 @@ test('store-check command: prints every line and exits through the result', asyn
   assert.match(text, /No blocking problems/);
   assert.match(text, /Apple may refuse/);
   assert.ok(text.includes(FAKE_URL));
+});
+
+test('STORE.md has no empty support email line when the owner gave no address', async (t) => {
+  const app = await makeShellApp();
+  t.after(() => rm(app.parent, { recursive: true, force: true }));
+  await addShell({ appDir: app.dir, kind: 'mobile' }, { profile: fakeProfile({ owner: {} }) });
+  assert.doesNotMatch(await read(app.dir, 'mobile/STORE.md'), /Support email/);
 });

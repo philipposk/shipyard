@@ -93,3 +93,15 @@ test('deleting the sign-in user takes everything with it', { skip }, () => {
   db.sql(`delete from auth.users where id = '${A}'`);
   assert.equal(db.sql('select count(*) from public.items').trim(), '0');
 });
+
+test('the add-ons: their migrations run twice, in the order they are added, and signed-in people cannot touch their server tables', { skip }, () => {
+  const root = path.join(dir, '..', '..', '..', 'modules');
+  const app = server.database('addons');
+  const read = (mod) => JSON.parse(readFileSync(path.join(root, mod, 'module.json'), 'utf8')).migrations.map((m) => readFileSync(path.join(root, mod, 'migrations', path.basename(m.file ?? m)), 'utf8'));
+  const all = [...migrations, ...['billing', 'errors', 'newsletter'].flatMap(read)];
+  for (const sql of [...all, ...all]) app.sql(sql);
+  for (const table of ['newsletter_deliveries', 'error_log', 'stripe_events']) {
+    assert.throws(() => app.sql(`set role authenticated; insert into public.${table} default values`), /permission denied/, table);
+    assert.throws(() => app.sql(`set role anon; select * from public.${table}`), /permission denied/, table);
+  }
+});

@@ -9,6 +9,7 @@
     "src/lib/billing/account.mjs",
     "src/lib/billing/checkout-core.mjs",
     "src/lib/billing/health-core.mjs",
+    "src/lib/billing/phone-app.ts",
     "src/lib/billing/health.ts",
     "src/lib/billing/store.ts",
     "src/lib/billing/withdraw-email.ts",

@@ -8,6 +8,7 @@ import { billingEnabled } from "@/lib/billing/stripe";
 import { getPlan } from "@/lib/billing/entitlement";
 import { PlanButton } from "@/components/billing/PlanButton";
 import { PortalButton } from "@/components/billing/PortalButton";
+import { inPhoneApp } from "@/lib/billing/phone-app";
 import { TestModeBanner } from "@/components/billing/TestModeBanner";
 
 export const metadata: Metadata = { title: "Pricing" };
@@ -15,6 +16,19 @@ export const metadata: Metadata = { title: "Pricing" };
 export default async function PricingPage() {
   const user = await getSessionUser();
   const current = user ? await getPlan(user.id).catch(() => null) : null;
+
+  if (await inPhoneApp()) {
+    return (
+      <AppShell signedIn={Boolean(user)} userLabel={user?.email ?? undefined}>
+        <div className="page-header">
+          <h1 className="page-title">Your plan</h1>
+        </div>
+        <p>{current ? `You are on the ${current.name} plan.` : "Sign in to see your plan."}</p>
+        <p className="muted">Plans are not sold in the phone app.</p>
+      </AppShell>
+    );
+  }
+
   const enabled = billingEnabled();
   const admin = await getIsAdmin();
 

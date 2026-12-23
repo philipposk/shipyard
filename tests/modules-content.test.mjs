@@ -139,7 +139,7 @@ for (const order of [['billing', 'newsletter'], ['newsletter', 'billing']]) {
 
     assert.deepEqual(JSON.parse(await read('.shipyard-app.json')).modules, order);
     const migrations = (await readdir(path.join(appDir, 'supabase', 'migrations'))).sort();
-    assert.deepEqual(migrations.slice(-3), order.flatMap((n) => (n === 'billing' ? ['billing', 'billing_modes'] : [n])).map((n, i) => `${String(5 + i).padStart(4, '0')}_${n}.sql`));
+    assert.deepEqual(migrations.slice(-4), order.flatMap((n) => (n === 'billing' ? ['billing', 'billing_modes'] : ['newsletter', 'newsletter_deliveries'])).map((n, i) => `${String(5 + i).padStart(4, '0')}_${n}.sql`));
 
     const proxy = await read('src/proxy.ts');
     for (const route of ['/pricing', '/api/billing/webhook', '/unsubscribe', '/api/newsletter/unsubscribe']) assert.ok(proxy.includes(`"${route}"`), route);

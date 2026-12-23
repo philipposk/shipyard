@@ -1,7 +1,7 @@
 # What this does: when you push a tag that starts with "desktop-v" (for example desktop-v1.0.0), GitHub builds the
 # desktop app for macOS and Windows on its own computers and attaches the installers to a GitHub Release.
 #
-# The installers are NOT signed. People can still open them, but their computer shows a warning:
+# The installers carry no paid certificate. People can still open them, but their computer shows a warning:
 #   - macOS 15 and newer: open the app, let macOS refuse it, then System Settings > Privacy & Security > Open Anyway
 #     (a downloaded unsigned app can also show as "damaged"; the same button fixes it). Removing the warning for
 #     everyone needs a paid Apple Developer account (99 USD a year) to sign and notarize the app.
@@ -47,6 +47,18 @@ jobs:
         run: npx electron-builder --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      # A Mac refuses to start a program with a broken signature, so check it and really start the app once.
+      - name: Check that the Mac app opens
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        shell: bash
+        run: |
+          for app in dist/mac*/*.app; do codesign --verify --deep --strict --verbose=2 "$app"; done
+          app=$(ls -d dist/mac-arm64/*.app)
+          "$app/Contents/MacOS/$(basename "$app" .app)" & pid=$!
+          sleep 10
+          kill -0 "$pid" || { echo "The app closed right after it started."; exit 1; }
+          kill "$pid"
       - name: Keep the installers
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -109,7 +109,7 @@ export function SidebarShell({ children, userLabel, activeHref, isAdmin = false 
       </div>
 
       <nav className="sb-tabbar" aria-label="Main">
-        <div className="grid" style={{ gridTemplateColumns: `repeat(${NAV_ITEMS.length}, 1fr)` }}>
+        <div>
           {NAV_ITEMS.map((item) => {
             const active = isActivePath(current, item.href);
             return (

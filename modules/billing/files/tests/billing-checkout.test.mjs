@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BLOCKING_STATUSES, hasLiveSubscription, checkoutIdempotencyKey, termsConsent, isMissingTermsUrlError,
+  BLOCKING_STATUSES, hasLiveSubscription, checkoutIdempotencyKey, isPhoneAppAgent, termsConsent, isMissingTermsUrlError,
   withinWithdrawalWindow, withdrawalRefundCents, sortOpenCheckouts, splitRefund, paymentOfInvoice,
 } from "../src/lib/billing/checkout-core.mjs";
 import { closingBilling } from "../src/lib/billing/account.mjs";
@@ -96,4 +96,10 @@ test("the payment of an invoice is found in the new and the old shape", () => {
   assert.deepEqual(paymentOfInvoice({ payments: { data: [{ status: "paid", payment: { type: "charge", charge: { id: "ch_1" } } }] } }), { charge: "ch_1" });
   assert.deepEqual(paymentOfInvoice({ payment_intent: "pi_2" }), { payment_intent: "pi_2" });
   assert.equal(paymentOfInvoice({ payments: { data: [] } }), null);
+});
+
+test("the phone app is recognised by its name in the browser line, so it shows no prices", () => {
+  assert.equal(isPhoneAppAgent("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 ShipyardPhoneApp"), true);
+  assert.equal(isPhoneAppAgent("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Safari/604.1"), false);
+  assert.equal(isPhoneAppAgent(null), false);
 });

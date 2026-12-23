@@ -38,9 +38,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "That choice was made for a different account.", mismatch: true }, { status: 409 });
   }
   // A yes only counts when the address is proven to be theirs (see emailIsProven). Saying no is always allowed.
-  if (body.subscribed && !emailIsProven({ signupMode: SIGNUP_MODE, identities: user.identities })) {
+  if (body.subscribed && !emailIsProven({ signupMode: SIGNUP_MODE, user })) {
     return NextResponse.json(
-      { error: "Email updates switch on once sign-ups need a confirmed email address, so nobody can sign up someone else.", needsVerified: true },
+      { error: "This address is not confirmed as yours yet, so updates can not be sent to it.", needsVerified: true },
       { status: 409 },
     );
   }

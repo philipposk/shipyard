@@ -303,6 +303,9 @@ h1, h2, h3, .heading { font-family: var(--heading-font); }
   }
   .menu-item:hover { background: var(--accent-soft); }
 
+  /* Apple and Google do not allow links to prices that are not sold through their store. */
+  [data-phone-app] a[href="/pricing"] { display: none; }
+
   /* ---- Tab bar (bottom-nav layout, and phones in the other two layouts) ---- */
   .bottom-nav, .sb-tabbar, .tn-tabbar {
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 40;
@@ -310,7 +313,7 @@ h1, h2, h3, .heading { font-family: var(--heading-font); }
     border-top: 1px solid var(--line);
     padding-bottom: env(safe-area-inset-bottom);
   }
-  .bottom-nav > div, .tn-tabbar > div { display: grid; max-width: 640px; margin: 0 auto; }
+  .bottom-nav > div, .sb-tabbar > div, .tn-tabbar > div { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); max-width: 640px; margin: 0 auto; }
   .tab-link {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
     min-height: 56px; min-width: 44px; font-size: 0.75rem; text-decoration: none; color: var(--muted);
