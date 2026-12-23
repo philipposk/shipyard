@@ -28,6 +28,9 @@ jobs:
         run: npm install --no-audit --no-fund && npx electron-builder --mac dir --arm64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # electron-builder signs nothing in a pull request unless told to. This is the signature without a certificate
+          # (what every app of ours gets), and this workflow holds no keys, so there is nothing a pull request could take.
+          CSC_FOR_PULL_REQUEST: "true"
       - name: Check the signature and start it
         working-directory: ${{ runner.temp }}/sample/desktop
         run: |
