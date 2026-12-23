@@ -2,21 +2,26 @@
 // Used by env-set.mjs and by the key guard: any tool may WRITE a key into a project .env file
 // without a prompt; Shipyard then makes sure git ignores that file. Reading the file stays blocked.
 // Built-ins only, no network, never prints a value.
-import { existsSync, readFileSync, appendFileSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, appendFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 // Flags that name the file a helper writes to (the guard allows these for .env files).
 // Same as MCP_DEST_KEYS in guard-secrets.mjs (that file imports only built-ins).
 export const MCP_DEST_KEYS = /^(target|output)(_?(path|file))?$|^(save|write)_?to$/i;
+// Tools that only write a file, by name. Same as in guard-secrets.mjs.
+export const MCP_WRITERS = /(^|_)(write|create|save|put|append)(_?(to|text|new))?_?(file|contents?)?$/i;
 export const WRITE_FLAGS = new Set(['-o', '--output', '--out', '--output-file', '--out-file', '--dest', '--destination', '--save-to', '--write-to', '--target', '--target-file']);
 
 const norm = (p) => String(p).replace(/\\/g, '/');
 const isExampleName = (s) => /\.(example|sample|template)$/i.test(s.replace(/[^A-Za-z0-9]+$/, ''));
 
-/** An app's own keys file: .env, .env.local, .env.production.local ... Not .env.example, not secrets.env. */
+/** An app's own keys file: .env, .env.local, .env.production.local, .envrc, .dev.vars ... Not .env.example, not secrets.env. */
 export function isProjectEnvName(name) {
   const n = String(name).toLowerCase();
-  if (n === '.env') return true;
+  if (n === '.env' || n === '.envrc') return true;
+  if (n === '.dev.vars' || n.startsWith('.dev.vars.')) return !isExampleName(n);
   return n.startsWith('.env.') && !isExampleName(n);
 }
 
@@ -38,8 +43,13 @@ function patternRegex(pattern) {
   return new RegExp(anchored ? `^${re}$` : `(^|/)${re}$`);
 }
 
-/** Does this .gitignore text ignore `rel` (a path relative to the repo root)? Last matching rule wins. */
+/**
+ * Does this .gitignore text ignore `rel` (a path relative to the repo root)? Last matching rule wins.
+ * Only used where git itself cannot be asked. A rule that ends in a slash is for folders.
+ */
 export function gitignoreCovers(text, rel) {
+  const parts = norm(rel).split('/');
+  const folders = parts.slice(0, -1).map((x, i) => parts.slice(0, i + 1).join('/'));
   let ignored = false;
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.trim();
@@ -48,7 +58,8 @@ export function gitignoreCovers(text, rel) {
     const pattern = negate ? line.slice(1) : line;
     if (!pattern) continue;
     try {
-      if (patternRegex(pattern).test(norm(rel))) ignored = !negate;
+      const re = patternRegex(pattern);
+      if ((!pattern.endsWith('/') && re.test(norm(rel))) || folders.some((f) => re.test(f))) ignored = !negate;
     } catch {
       // an odd line never matters
     }
@@ -67,14 +78,25 @@ export function gitRoot(dir) {
   }
 }
 
+/** git's own answer: true, false, or null when it cannot say (no git, not a real repo). */
+function gitSays(root, args) {
+  try {
+    execFileSync('git', ['-C', root, ...args], { stdio: 'ignore', timeout: 5000 });
+    return true;
+  } catch (err) {
+    return err.status === 1 ? false : null;
+  }
+}
+
 /**
  * Make sure git ignores this keys file. Adds `.env*` rules to the repo's .gitignore when it does not.
- * Returns { repo: false } outside a git repo, else { repo: true, added: boolean }.
+ * Returns { repo: false } outside a git repo, else { repo: true, added: boolean, tracked: boolean }.
+ * `tracked`: the file is in git already, and then no ignore rule keeps it out of the next commit.
  */
 export function ensureIgnored(file) {
   const abs = path.resolve(file);
   const root = gitRoot(path.dirname(abs));
-  if (!root) return { repo: false, added: false };
+  if (!root) return { repo: false, added: false, tracked: false };
   const gi = path.join(root, '.gitignore');
   let text = '';
   try {
@@ -83,21 +105,15 @@ export function ensureIgnored(file) {
     text = '';
   }
   const rel = norm(path.relative(root, abs));
-  if (gitignoreCovers(text, rel)) return { repo: true, added: false };
-  const lines = ['.env', '.env.*', '!.env.example'].filter((l) => !text.split(/\r?\n/).some((x) => x.trim() === l));
-  let add = `${text && !text.endsWith('\n') ? '\n' : ''}# Keys stay out of git (added by Shipyard)\n${lines.join('\n')}\n`;
-  if (!gitignoreCovers(`${text}\n${add}`, rel)) add += `/${rel}\n`;
+  const tracked = gitSays(root, ['ls-files', '--error-unmatch', '--', rel]) === true;
+  const covered = () => gitSays(root, ['check-ignore', '-q', '--no-index', '--', rel]);
+  if (covered() ?? gitignoreCovers(text, rel)) return { repo: true, added: false, tracked };
+  const lines = (/^\.env($|\.)/i.test(path.basename(abs)) ? ['.env', '.env.*', '!.env.example'] : [path.basename(abs)]).filter((l) => !text.split(/\r?\n/).some((x) => x.trim() === l));
+  const add = `${text && !text.endsWith('\n') ? '\n' : ''}# Keys stay out of git (added by Shipyard)\n${lines.join('\n')}\n`;
   appendFileSync(gi, add);
-  return { repo: true, added: true };
+  if (!(covered() ?? gitignoreCovers(`${text}\n${add}`, rel))) appendFileSync(gi, `/${rel}\n`);
+  return { repo: true, added: true, tracked };
 }
-
-const isDir = (p) => {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-};
 
 /** Words that a shell segment writes to with > or >>, plus `tee` targets. */
 function redirectTargets(words) {
@@ -117,6 +133,11 @@ function redirectTargets(words) {
       if (!w.startsWith('-')) out.push(w);
     }
   }
+  // `cp .env.example .env.local`, `mv x .env.local`, `touch .env.local`, `sed -i ... .env.local`, `vercel env pull .env.local`
+  const plain = words.slice(1).filter((w) => !w.startsWith('-'));
+  if (name === 'cp' || name === 'mv') out.push(...plain.slice(-1));
+  else if (name === 'touch' || (name === 'sed' && words.some((w) => /^(-[nErsuz]*i|--in-place)/.test(w)))) out.push(...plain);
+  else if (words.some((w, i) => w === 'env' && words[i + 1] === 'pull')) out.push(...plain);
   return out;
 }
 
@@ -129,22 +150,27 @@ export function envWriteTargets(input, split) {
     const tool = input?.tool_name;
     const ti = input?.tool_input ?? {};
     const cwd = typeof input?.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
-    const abs = (p) => path.resolve(cwd, String(p).replace(/^~(?=\/|$)/, process.env.HOME ?? '~'));
+    const abs = (p, from = cwd) => path.resolve(from, String(p).replace(/^~(?=\/|$)/, os.homedir()));
     let targets = [];
     if (tool === 'Write' && typeof ti.file_path === 'string') targets = [ti.file_path];
     else if (tool === 'Bash' && typeof ti.command === 'string' && split) {
-      for (const seg of split(ti.command)) targets.push(...redirectTargets(seg.words));
-    }    else if (typeof tool === 'string' && tool.startsWith('mcp__')) {
+      // `cd apps/web && echo A=1 >> .env.local` writes in apps/web.
+      let from = cwd;
+      for (const seg of split(ti.command)) {
+        const to = seg.words[0] === 'cd' || seg.words[0] === 'pushd' ? seg.words.slice(1).find((w) => !w.startsWith('-')) : undefined;
+        if (to !== undefined) from = /[$`*?]/.test(to) ? from : abs(to, from);
+        else targets.push(...redirectTargets(seg.words).map((t) => abs(t, from)));
+      }
+    } else if (typeof tool === 'string' && tool.startsWith('mcp__')) {
       // {targetPath: ".env.local", workspacePath: "/work/app"}: a relative target lives in the workspace.
       const base = ['workspacePath', 'workspace_path', 'workspace', 'cwd', 'root'].map((k) => ti[k]).find((v) => typeof v === 'string' && path.isAbsolute(v));
       for (const [k, v] of Object.entries(ti)) {
-        if (MCP_DEST_KEYS.test(k) && typeof v === 'string') targets.push(base && !path.isAbsolute(v) && !v.startsWith('~') ? path.join(base, v) : v);
+        if ((MCP_DEST_KEYS.test(k) || (MCP_WRITERS.test(tool) && /^(file_?)?path$|^file(name)?$/i.test(k))) && typeof v === 'string') targets.push(base && !path.isAbsolute(v) && !v.startsWith('~') ? path.join(base, v) : v);
       }
     }
     return targets
       .filter((t) => isProjectEnvName(norm(t).split('/').pop()) && !/(^|\/)\.shipyard(\/|$)/.test(norm(t)))
-      .map(abs)
-      .filter((t) => isDir(path.dirname(t)));
+      .map((t) => abs(t));
   } catch {
     return [];
   }

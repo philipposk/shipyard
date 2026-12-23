@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read and change your Shipyard profile (~/.shipyard/profile.json).
 // The profile holds settings only. Keys never go in it.
-import { loadProfile, saveProfile, getPath, setPath, markStep, STEP_IDS } from './lib/profile.mjs';
+import { loadProfile, updateProfile, getPath, setPath, markStep, STEP_IDS } from './lib/profile.mjs';
 import { isMainModule } from './lib/paths.mjs';
 import { ok, fail, info, json, parseArgs, setQuiet, UsageError } from './lib/log.mjs';
 
@@ -77,13 +77,13 @@ export async function runProfile(argv) {
       if (dotted === 'defaults.layout' && !['bottom-nav', 'sidebar', 'top-nav'].includes(value)) {
         throw new UsageError('defaults.layout must be "bottom-nav", "sidebar" or "top-nav".');
       }
-      const profile = await loadProfile();
-      try {
-        setPath(profile, dotted, value);
-      } catch (err) {
-        throw new UsageError(err.message);
-      }
-      await saveProfile(profile);
+      const profile = await updateProfile((p) => {
+        try {
+          setPath(p, dotted, value);
+        } catch (err) {
+          throw new UsageError(err.message);
+        }
+      });
       const saved = getPath(profile, dotted);
       if (args.json) json({ ok: true, path: dotted, value: saved });
       else ok(`Saved ${dotted} = ${JSON.stringify(saved)}`);

@@ -3,6 +3,7 @@
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { replaceFile } from './replace-file.mjs';
+import { withLock } from './lock.mjs';
 import { PROFILE_PATH, ensureHomeDir } from './paths.mjs';
 
 /** Setup steps, in the order the setup skill walks through them. */
@@ -41,7 +42,18 @@ function merge(base, extra) {
   return out;
 }
 
-/** Read the profile. Missing file = defaults. A corrupt file is moved aside, not lost. */
+function parseProfile(text) {
+  try {
+    const parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+let warned = false;
+
+/** Read the profile. Missing file = defaults. A damaged file is left where it is, and the person is told. */
 export async function loadProfile() {
   let text;
   try {
@@ -50,16 +62,10 @@ export async function loadProfile() {
     if (err.code === 'ENOENT') return defaultProfile();
     throw err;
   }
-  let parsed;
-  try {
-    parsed = JSON.parse(text.replace(/^﻿/, ''));
-    if (!isPlainObject(parsed)) throw new Error('not an object');
-  } catch {
-    try {
-      await rename(PROFILE_PATH, `${PROFILE_PATH}.broken-${Date.now()}`);
-    } catch {
-      // keep going with defaults
-    }
+  const parsed = parseProfile(text);
+  if (!parsed) {
+    if (!warned) process.stderr.write(`! Your settings file ${PROFILE_PATH} is damaged, so the settings shown are the defaults, not yours. It has not been changed. The next save keeps a copy of it next to it.\n`);
+    warned = true;
     return defaultProfile();
   }
   return merge(defaultProfile(), parsed);
@@ -68,6 +74,11 @@ export async function loadProfile() {
 /** Write the whole profile atomically (temp file in the same folder, then rename). */
 export async function saveProfile(profile) {
   await ensureHomeDir();
+  const old = await readFile(PROFILE_PATH, 'utf8').catch(() => null);
+  if (old !== null && !parseProfile(old)) {
+    const copy = `${PROFILE_PATH}.broken-${Date.now()}`;
+    await rename(PROFILE_PATH, copy).then(() => process.stderr.write(`! The damaged settings file is kept as ${copy}.\n`), () => {});
+  }
   const tmp = `${PROFILE_PATH}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     await writeFile(tmp, `${JSON.stringify(profile, null, 2)}\n`, { mode: 0o600 });
@@ -77,6 +88,23 @@ export async function saveProfile(profile) {
     throw err;
   }
   return profile;
+}
+
+/** Read, change and save in one go, so two scripts at the same time cannot undo each other. fn changes the profile it gets. */
+export async function updateProfile(fn) {
+  return withLock(PROFILE_PATH, async () => {
+    const profile = await loadProfile();
+    await fn(profile);
+    return saveProfile(profile);
+  });
+}
+
+/** updateProfile through an injected profile module (tests give one with only load and save). */
+export async function changeProfile(api, fn) {
+  if (api.updateProfile) return api.updateProfile(fn);
+  const profile = await api.loadProfile();
+  await fn(profile);
+  return api.saveProfile(profile);
 }
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -128,7 +156,11 @@ export function setPath(profile, dotted, value) {
     else if (typeof cur[key] !== 'object') throw new Error(`Can't set "${dotted}": "${key}" holds a plain value.`);
     cur = cur[key];
   }
-  cur[keys[keys.length - 1]] = parseValue(value);
+  const last = keys[keys.length - 1];
+  // A field that holds text keeps text: a VAT number or a phone number is not a number to count with.
+  const isText = typeof value === 'string' && typeof getPath(defaultProfile(), dotted) === 'string';
+  const parsed = parseValue(value);
+  cur[last] = isText && (typeof parsed === 'number' || typeof parsed === 'boolean') ? value.trim() : parsed;
   return profile;
 }
 
@@ -137,14 +169,13 @@ export async function markStep(stepId) {
   if (!STEP_IDS.includes(stepId)) {
     throw new Error(`Unknown setup step "${stepId}". Steps: ${STEP_IDS.join(', ')}.`);
   }
-  const profile = await loadProfile();
-  const done = Array.isArray(profile.setup.done) ? profile.setup.done : [];
-  if (!done.includes(stepId)) done.push(stepId);
-  profile.setup.done = done;
-  profile.setup.step = STEP_IDS.find((id) => !done.includes(id)) ?? 'done';
-  profile.setup.updatedAt = new Date().toISOString();
-  await saveProfile(profile);
-  return profile;
+  return updateProfile((profile) => {
+    const done = Array.isArray(profile.setup.done) ? profile.setup.done : [];
+    if (!done.includes(stepId)) done.push(stepId);
+    profile.setup.done = done;
+    profile.setup.step = STEP_IDS.find((id) => !done.includes(id)) ?? 'done';
+    profile.setup.updatedAt = new Date().toISOString();
+  });
 }
 
 const APP_DEFAULTS = {
@@ -155,19 +186,19 @@ const APP_DEFAULTS = {
 /** Add or update an app (matched by slug). New fields win; other fields are kept. */
 export async function upsertApp(app) {
   if (!app || typeof app.slug !== 'string' || !app.slug) throw new Error('An app needs a slug.');
-  const profile = await loadProfile();
-  const apps = Array.isArray(profile.apps) ? profile.apps : [];
-  const i = apps.findIndex((a) => a.slug === app.slug);
   let saved;
-  if (i === -1) {
-    saved = { ...APP_DEFAULTS, createdAt: new Date().toISOString(), ...app };
-    apps.push(saved);
-  } else {
-    saved = { ...apps[i], ...app };
-    apps[i] = saved;
-  }
-  profile.apps = apps;
-  await saveProfile(profile);
+  await updateProfile((profile) => {
+    const apps = Array.isArray(profile.apps) ? profile.apps : [];
+    const i = apps.findIndex((a) => a.slug === app.slug);
+    if (i === -1) {
+      saved = { ...APP_DEFAULTS, createdAt: new Date().toISOString(), ...app };
+      apps.push(saved);
+    } else {
+      saved = { ...apps[i], ...app };
+      apps[i] = saved;
+    }
+    profile.apps = apps;
+  });
   return saved;
 }
 

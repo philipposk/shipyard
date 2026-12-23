@@ -2,7 +2,7 @@
 // Checks the keys in ~/.shipyard/secrets.env: are they there, do they look right,
 // and (with --live) does the provider accept them. Never prints a key.
 import { readSecrets, KNOWN_SECRETS } from './lib/secrets.mjs';
-import { loadProfile, saveProfile } from './lib/profile.mjs';
+import { loadProfile, updateProfile } from './lib/profile.mjs';
 import { listOrganizations, orgSlug, ApiError } from './lib/supabase-api.mjs';
 import { isMainModule } from './lib/paths.mjs';
 import { ok, fail, warn, info, json, parseArgs, setQuiet, UsageError } from './lib/log.mjs';
@@ -86,7 +86,8 @@ const ENDPOINT = {
 /** Turn an HTTP status into a plain-English result. `inconclusive` = say nothing about the key. */
 export function interpretStatus(service, status) {
   if (status >= 200 && status < 300) return { ok: true, reason: `${service} accepted it` };
-  if (status === 401 || status === 403) {
+  if (status === 403) return { ok: false, inconclusive: true, limited: true, reason: `${service} knows this key but does not let it do this check. That is normal for a key with limited permissions; no need to make a new one.` };
+  if (status === 401) {
     return { ok: false, reason: `${service} did not accept this key. Make a new one and paste it into the keys file.` };
   }
   if (status === 429) return { ok: false, inconclusive: true, reason: `${service} says too many requests. Try again in a minute.` };
@@ -140,6 +141,10 @@ export async function liveCheck(name, value, fetchImpl = fetch, all = new Map())
         body: req.body,
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
+      const answer = JSON.stringify(await res.json().catch(() => '') ?? '');
+      // ElevenLabs says 401 when the key is right but may not do this. Gemini says 400 when the key is wrong.
+      if (res.status === 401 && /missing_permissions/.test(answer)) return interpretStatus(service, 403);
+      if (res.status === 400 && /API_KEY_INVALID|API key not valid/i.test(answer)) return interpretStatus(service, 401);
       return interpretStatus(service, res.status);
     }
     const { status, body } = await bearerGet(ENDPOINT[name], value, fetchImpl, AUTH_SCHEME[name]);
@@ -157,7 +162,7 @@ export async function liveCheck(name, value, fetchImpl = fetch, all = new Map())
     return result;
   } catch (err) {
     if (err instanceof ApiError) {
-      if (err.status === 401 || err.status === 403) return { ok: false, reason: err.message };
+      if (err.status === 401) return { ok: false, reason: err.message };
       return { ok: false, inconclusive: true, reason: err.message };
     }
     return { ok: false, inconclusive: true, reason: `Could not reach ${service}. Check your internet connection.` };
@@ -172,7 +177,7 @@ export async function checkSecrets({ live = false, fetchImpl = fetch, save = tru
   const values = await readSecrets();
   const keys = [];
   const profile = live ? await loadProfile() : null;
-  let profileChanged = false;
+  const changed = new Set();
   let orgs;
 
   for (const def of KNOWN_SECRETS) {
@@ -198,7 +203,7 @@ export async function checkSecrets({ live = false, fetchImpl = fetch, save = tru
         const needsOrg = acct === 'supabase' && !profile.accounts.supabase.orgId;
         const newOk = entry.live.ok && !needsOrg;
         profile.accounts[acct].ok = newOk;
-        profileChanged = true;
+        changed.add(acct);
         if (entry.live.ok && acct === 'stripe' && entry.live.details?.mode) profile.accounts.stripe.mode = entry.live.details.mode;
         if (entry.live.ok && acct === 'resend' && !profile.accounts.resend.domain) {
           const d = entry.live.details?.domains?.find((x) => x.name);
@@ -213,7 +218,13 @@ export async function checkSecrets({ live = false, fetchImpl = fetch, save = tru
     keys.push(entry);
   }
 
-  if (profileChanged && save) await saveProfile(profile);
+  // Only the accounts this check asked about: the answers took a while, and another script may have saved meanwhile.
+  if (changed.size > 0 && save) {
+    await updateProfile((p) => {
+      p.accounts ??= {};
+      for (const a of changed) p.accounts[a] = { ...p.accounts[a], ok: profile.accounts[a].ok, ...(a === 'stripe' ? { mode: profile.accounts.stripe.mode } : {}), ...(a === 'resend' && !p.accounts.resend?.domain ? { domain: profile.accounts.resend.domain } : {}) };
+    });
+  }
 
   const failing = keys.some((k) => (k.required && !k.ok) || (k.present && k.live && !k.live.inconclusive && k.live.ok === false));
   const result = { ok: !failing, live, keys };

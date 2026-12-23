@@ -43,10 +43,12 @@ test('loadProfile merges defaults under a partial file', async () => {
   assert.equal(p.defaults.pwa, true);
 });
 
-test('corrupt profile is moved aside and defaults returned', async () => {
+test('corrupt profile: defaults returned, the file stays until something is saved, then a copy is kept', async () => {
   await writeFile(paths.PROFILE_PATH, '{ not json');
   const p = await P.loadProfile();
   assert.equal(p.version, 1);
+  assert.equal((await readdir(home)).some((f) => f.includes('.broken-')), false);
+  await P.saveProfile(p);
   const files = await readdir(home);
   assert.ok(files.some((f) => f.startsWith('profile.json.broken-')));
 });

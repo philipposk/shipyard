@@ -15,9 +15,9 @@ test('mergeEnv adds new keys and keeps every other line', () => {
   assert.equal(after, `${before}NEXT_PUBLIC_SUPABASE_URL=https://abc.supabase.co\n`);
 });
 
-test('mergeEnv changes an existing key in place (last one wins) and nothing else', () => {
+test('mergeEnv changes an existing key in place (last one wins), drops its older copies, and changes nothing else', () => {
   const before = 'A=1\nB=old\nC=3\nB=older\n';
-  assert.equal(E.mergeEnv(before, { B: 'new' }), 'A=1\nB=old\nC=3\nB=new\n');
+  assert.equal(E.mergeEnv(before, { B: 'new' }), 'A=1\nC=3\nB=new\n');
   assert.equal(E.mergeEnv('  export B = x\nZ=1\n', { B: 'y' }), 'B=y\nZ=1\n');
 });
 

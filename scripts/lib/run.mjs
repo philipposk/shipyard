@@ -20,6 +20,40 @@ export function buildWindowsCommandLine(file, args) {
   return `"${parts.join(' ')}"`;
 }
 
+// Ctrl+C reaches only our own group, so it is passed on to the programs that run in a group of their own.
+const groups = new Set();
+let listening = false;
+function track(child) {
+  groups.add(child);
+  if (listening) return;
+  listening = true;
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    const pass = () => {
+      const had = groups.size > 0;
+      for (const c of groups) killTree(c, true);
+      groups.clear();
+      // Another part of the script may want to clean up first; then it also decides when to stop.
+      if (process.listenerCount(sig) > 1) return;
+      process.removeListener(sig, pass);
+      if (had || process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+    };
+    process.on(sig, pass);
+  }
+}
+
+/** End a program and everything it started. */
+function killTree(child, grouped) {
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill('SIGKILL'));
+    return;
+  }
+  try {
+    process.kill(grouped ? -child.pid : child.pid, 'SIGKILL');
+  } catch {
+    child.kill('SIGKILL');
+  }
+}
+
 /**
  * run(cmd, args, { cwd, input, env, timeoutMs, quiet, inherit })
  *  - input: string written to the child's stdin, then closed (use it for secrets)
@@ -41,6 +75,8 @@ export function run(cmd, args = [], opts = {}) {
       env: { ...process.env, ...(env ?? {}) },
       shell: false,
       windowsHide: true,
+      // Its own group, so a time limit can end the programs it started too (npx starts the real one as a grandchild).
+      detached: Boolean(timeoutMs) && !inherit && process.platform !== 'win32',
     };
 
     if (process.platform === 'win32' && WINDOWS_CMD_SHIMS.has(cmd)) {
@@ -76,16 +112,27 @@ export function run(cmd, args = [], opts = {}) {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      groups.delete(child);
       resolve({ code: timedOut ? 124 : code, stdout, stderr: timedOut ? `${stderr}\nTimed out.`.trim() : stderr });
     };
 
     if (timeoutMs) {
       timer = setTimeout(() => {
         timedOut = true;
-        child.kill('SIGKILL');
+        killTree(child, spawnOpts.detached);
+        // Do not wait for a leftover program that keeps the output open.
+        setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish(124);
+        }, 500).unref();
       }, timeoutMs);
     }
+    if (spawnOpts.detached) track(child);
 
+    // Text, not bytes: a Greek letter cut in two by a chunk border would come out broken.
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (d) => {
       stdout += d;
       if (!quiet) process.stdout.write(d);

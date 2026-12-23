@@ -33,6 +33,7 @@ test('writing a key into an app .env file is allowed, from any tool or helper', 
     bash('printf %s "$KEY" | tee -a .env.local > /dev/null'),
     bash('python3 /skills/openai/save_key.py --output .env.local'),
     bash('openai-setup --dest=.env.local'),
+    bash('cp key.txt .env.local'),
     bash('test -f .env.local || touch-key > .env.local'),
   ];
   for (const input of ALLOW) assert.equal(denied(input), false, `should allow: ${JSON.stringify(input)}`);
@@ -56,7 +57,6 @@ test('reading, editing or copying a keys file is still blocked, and secrets.env 
     bash('node --env-file=.env.local -e "console.log(process.env)"'),
     bash('echo x > ~/.shipyard/secrets.env'),
     bash('echo x > .env.*'),
-    bash('cp key.txt .env.local'),
   ];
   for (const input of DENY) assert.equal(denied(input), true, `should deny: ${JSON.stringify(input)}`);
 });
@@ -68,8 +68,8 @@ test('Codex: a patch that creates .env.local is allowed, one that changes it is 
 });
 
 test('isProjectEnvName: app .env files yes, examples and secrets.env no', () => {
-  for (const n of ['.env', '.env.local', '.env.production.local', '.ENV.LOCAL']) assert.equal(isProjectEnvName(n), true, n);
-  for (const n of ['.env.example', '.env.sample', 'secrets.env', '.envrc', 'foo.env']) assert.equal(isProjectEnvName(n), false, n);
+  for (const n of ['.env', '.env.local', '.env.production.local', '.ENV.LOCAL', '.envrc', '.dev.vars']) assert.equal(isProjectEnvName(n), true, n);
+  for (const n of ['.env.example', '.env.sample', 'secrets.env', 'foo.env']) assert.equal(isProjectEnvName(n), false, n);
 });
 
 test('gitignoreCovers follows the usual rules (last match wins, ! un-ignores)', () => {
@@ -85,12 +85,12 @@ test('ensureIgnored adds the .env rules once, and leaves a covered file alone', 
   const dir = repo();
   try {
     writeFileSync(path.join(dir, '.gitignore'), 'node_modules');
-    assert.deepEqual(ensureIgnored(path.join(dir, '.env.local')), { repo: true, added: true });
+    assert.deepEqual(ensureIgnored(path.join(dir, '.env.local')), { repo: true, added: true, tracked: false });
     const text = readFileSync(path.join(dir, '.gitignore'), 'utf8');
     assert.match(text, /^node_modules\n# Keys stay out of git/m);
     assert.ok(gitignoreCovers(text, '.env.local'));
     assert.ok(!gitignoreCovers(text, '.env.example'));
-    assert.deepEqual(ensureIgnored(path.join(dir, '.env.local')), { repo: true, added: false });
+    assert.deepEqual(ensureIgnored(path.join(dir, '.env.local')), { repo: true, added: false, tracked: false });
     assert.equal(readFileSync(path.join(dir, '.gitignore'), 'utf8'), text);
     // A rule that un-ignores the file is beaten by an exact line.
     writeFileSync(path.join(dir, '.gitignore'), '.env*\n!.env.local\n');

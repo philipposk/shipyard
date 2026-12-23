@@ -13,6 +13,7 @@ import * as realVercel from '../lib/vercel.mjs';
 import { readSecrets as realReadSecrets } from '../lib/secrets.mjs';
 import { run as realRun } from '../lib/run.mjs';
 import * as realProfile from '../lib/profile.mjs';
+import { changeProfile } from '../lib/profile.mjs';
 import * as log from '../lib/log.mjs';
 import { PLUGIN_ROOT } from '../lib/paths.mjs';
 import { ProvisionError, readAppConfig } from '../provision/common.mjs';
@@ -407,9 +408,9 @@ export async function stripeSetup(opts, deps = {}) {
     : { ...(paymentsLive ? {} : { mode: 'test' }), testSetupAt: now, ...(paymentsLive ? {} : { webhookUrl, prices, portalId: portal.id }) };
   await recordLaunch(appDir, { billing: record }, { profile: profileApi });
   try {
-    const saved = await profileApi.loadProfile();
-    saved.accounts = { ...(saved.accounts ?? {}), stripe: { ...(saved.accounts?.stripe ?? {}), ok: true, mode: live ? 'live' : (paymentsLive ? 'live' : 'test') } };
-    await profileApi.saveProfile(saved);
+    await changeProfile(profileApi, (p) => {
+      p.accounts = { ...(p.accounts ?? {}), stripe: { ...(p.accounts?.stripe ?? {}), ok: true, mode: live || paymentsLive ? 'live' : 'test' } };
+    });
   } catch {
     // convenience copy only
   }
