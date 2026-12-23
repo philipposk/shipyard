@@ -11,7 +11,7 @@ import * as realProfile from '../lib/profile.mjs';
 import { readAppConfig } from '../provision/common.mjs';
 import { readEnvText } from '../provision/envfile.mjs';
 import { CHECK_NAMES } from '../verify/index.mjs';
-import { tally } from '../verify/format.mjs';
+import { tally, labelFor } from '../verify/format.mjs';
 import { createStripe } from './stripe-api.mjs';
 import { createResend } from './resend-api.mjs';
 import { parseLegalFile } from './legal-core.mjs';
@@ -40,7 +40,7 @@ async function getPage(fetchImpl, url) {
 }
 
 /**
- * opts: { appDir, live, url }
+ * opts: { appDir, live, url, allowTestUsers }
  * deps: { fetch, readSecrets, vercel, run, profile, runVerify, storeCheck, stripe, resend }
  * Returns { ok, live, checks: [{ id, label, status, detail, fix? }], counts }
  */
@@ -84,6 +84,7 @@ export async function launchCheck(opts, deps = {}) {
       url: appUrl,
       app: { ...config, ...(profileApp ?? {}) },
       secrets: parseEnv(await readEnvText(path.join(appDir, '.env.local'))),
+      allowTestUsers: Boolean(opts.allowTestUsers),
       log: { info() {}, ok() {}, fail() {}, warn() {} },
     };
     let results;
@@ -98,6 +99,11 @@ export async function launchCheck(opts, deps = {}) {
       return R('fail', `${failed.length} of the app's checks failed: ${failed.map((c) => `${c.name} (${(c.problems ?? [])[0] ?? c.summary})`).join('; ').slice(0, 400)}`, 'Run verify.mjs on the app to see every problem, fix them, then run this again.');
     }
     if (!appUrl) return R('warn', `The offline checks passed (${t.passed} ok, ${t.skipped} skipped). The app is not online yet, so its pages were not checked.`, 'Deploy the app (deploy.mjs), then run this again.');
+    // Going live needs proof that sign-in and privacy work: "could not test" is not a pass.
+    const untested = results.filter((c) => c.skipped && ['auth', 'isolation', 'browser'].includes(c.name));
+    if (untested.length > 0) {
+      return R(need, `Not tested: ${untested.map((c) => `${labelFor(c.name)} (${c.reason})`).join('; ').slice(0, 400)}`, 'Fix the reason and run this again. For an app in a shared Supabase project, first run verify.mjs with --allow-test-users, then this with --allow-test-users.');
+    }
     return R('ok', `${t.passed} checks passed${t.skipped ? `, ${t.skipped} skipped` : ''}.`);
   });
 

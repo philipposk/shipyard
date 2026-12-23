@@ -1,5 +1,5 @@
 // The list of checks, in the order they run: quick offline ones first, then the ones that call the live app.
-export const CHECK_NAMES = ['secrets', 'proxy', 'design', 'hygiene', 'routes', 'protection', 'auth', 'isolation', 'browser'];
+export const CHECK_NAMES = ['secrets', 'proxy', 'database', 'design', 'hygiene', 'code', 'version', 'routes', 'protection', 'auth', 'isolation', 'browser'];
 // Slow checks that run only when asked for with --only (lighthouse downloads and drives Chrome for about a minute).
 export const OPTIONAL_CHECKS = ['lighthouse'];
 
@@ -15,5 +15,6 @@ export const NEVER_CHECKED = [
   'Whether emails (sign-up, password reset) are delivered',
   'Google sign-in, payments and any other outside service',
   'How the app looks beyond the home page, or on wide screens',
+  'Buttons and forms inside the app, apart from signing in',
   'Whether the features do what you intended (only their privacy rules are tested)',
 ];

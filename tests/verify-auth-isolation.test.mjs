@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { check as auth } from '../scripts/verify/auth.mjs';
-import { check as isolation } from '../scripts/verify/isolation.mjs';
+import { EventEmitter } from 'node:events';
+import { check as isolation, outcome } from '../scripts/verify/isolation.mjs';
+import { judgeLiveRules } from '../scripts/verify/live-rules.mjs';
+import { withCleanup } from '../scripts/verify/supabase.mjs';
 import { startFake, tempDir, removeDir, makeAppFromTemplate, SERVER, ANON } from './verify-helpers.mjs';
 
 async function setup(t, opts) {
@@ -88,11 +91,104 @@ test('auth: an app that is down fails clearly and still deletes the user', async
 
 // ---------- isolation ----------
 
+test('isolation: a rule that lets people plant rows is found even when the row is not asked back', async (t) => {
+  const { fake, ctx } = await setup(t, { insertOnly: true });
+  const r = await isolation(ctx);
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /items: a signed-in user can create rows in someone else's name/);
+  assert.equal(fake.state.items.length, 0, 'the planted row is removed');
+});
+
+test('isolation: people who can make themselves an admin are found, and the flag is put back', async (t) => {
+  const { ctx } = await setup(t, { selfAdmin: true });
+  const r = await isolation(ctx);
+  assert.match(r.problems.join('\n'), /profiles: people can change "is_admin" on their own row, so anyone can make themselves an admin/);
+});
+
+for (const who of ['user', 'anon']) {
+  test(`isolation: a database error for the ${who} is "could not test", never "private"`, async (t) => {
+    const { fake, ctx } = await setup(t, { brokenFor: who });
+    const r = await isolation(ctx);
+    assert.equal(r.ok, false);
+    assert.match(r.problems.join('\n'), /items: could not test whether .* An error is not proof/);
+    assert.doesNotMatch(r.details.join('\n'), who === 'user' ? /other users cannot/ : /visitors who are not signed in see nothing/);
+    assert.equal(fake.state.users.size, 0);
+  });
+}
+
+test('isolation: a table in the live database that nobody listed fails; Shipyard\'s own list of migrations does not', async (t) => {
+  const { ctx } = await setup(t, { extraTables: ['notes', '_shipyard_migrations'] });
+  const r = await isolation(ctx);
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /^notes: this table is in the live database but not in supabase\/isolation\.json/m);
+  assert.doesNotMatch(r.problems.join('\n'), /_shipyard/);
+  const quiet = await setup(t, { noTableList: true });
+  assert.match((await isolation(quiet.ctx)).warnings.join('\n'), /did not say which tables/);
+});
+
+test('isolation: "noOwner" and "sharedRead" are honoured and always shown', async (t) => {
+  const { dir, ctx } = await setup(t, { leak: ['read'], tables: ['items', 'subs'] });
+  await writeFile(path.join(dir, 'supabase', 'isolation.json'), JSON.stringify([
+    { table: 'items', ownerColumn: 'user_id', sharedRead: true }, { table: 'subs', noOwner: 'a list of countries, the same for everyone' }]));
+  const r = await isolation(ctx);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(r.warnings.join('\n'), /items: every signed-in person can read all rows/);
+  assert.match(r.warnings.join('\n'), /subs: rows belong to nobody \(a list of countries/);
+  await writeFile(path.join(dir, 'supabase', 'isolation.json'), JSON.stringify([{ table: 'subs', noOwner: 'x' }]));
+  assert.match((await isolation(ctx)).problems[0], /"noOwner" with the reason/);
+});
+
+test('isolation: test users of a stopped run are removed after an hour, nobody else is', async (t) => {
+  const hours = (n) => new Date(Date.now() - n * 3_600_000).toISOString();
+  const { fake, ctx } = await setup(t, { oldUsers: [
+    { id: 'old', email: 'shipyard-test-0123456789ab@example.com', created_at: hours(2) },
+    { id: 'running', email: 'shipyard-test-ba9876543210@example.com', created_at: hours(0) },
+    { id: 'person', email: 'shipyard-test-fan@example.com', created_at: hours(99) }] });
+  const r = await isolation(ctx);
+  assert.match(r.details.join('\n'), /removed 1 test user left behind/);
+  assert.deepEqual([...fake.state.users.keys()], ['running', 'person']);
+});
+
+test('outcome: only "no rows" and "refused" are proof', () => {
+  assert.equal(outcome({ ok: true, status: 200, rows: [] }), 'none');
+  assert.equal(outcome({ ok: true, status: 200, rows: [{}] }), 'rows');
+  assert.equal(outcome({ ok: false, status: 403, rows: [] }), 'refused');
+  for (const status of [0, 404, 429, 500, 504]) assert.equal(outcome({ ok: false, status, rows: [] }), 'unknown');
+});
+
+test('withCleanup removes the test users when verify is stopped with Ctrl-C, once', async () => {
+  const proc = Object.assign(new EventEmitter(), { stderr: { write() {} }, exit(code) { this.code = code; this.done(); } });
+  let cleaned = 0;
+  const exited = new Promise((resolve) => { proc.done = resolve; });
+  withCleanup(() => new Promise(() => {}), async () => { cleaned++; }, { proc });
+  proc.emit('SIGINT', 'SIGINT');
+  await exited;
+  assert.deepEqual([proc.code, cleaned], [130, 1]);
+  await withCleanup(async () => {}, async () => { cleaned++; }, { proc });
+  assert.equal(cleaned, 2);
+});
+
+test('live rules: a rule that is just "true", a table without rules and a changeable is_admin are found', () => {
+  const rows = [
+    { kind: 'table', name: 'notes', detail: 'off' }, { kind: 'table', name: 'items', detail: 'on' },
+    { kind: 'policy', name: 'items', detail: 'items insert', cmd: 'INSERT', using_expr: null, check_expr: 'true' },
+    { kind: 'policy', name: 'items', detail: 'items update', cmd: 'UPDATE', using_expr: '(true)', check_expr: null },
+    { kind: 'policy', name: 'items', detail: 'items own', cmd: 'DELETE', using_expr: '(user_id = auth.uid())', check_expr: null },
+    { kind: 'policy', name: 'tags', detail: 'tags read', cmd: 'SELECT', using_expr: 'true', check_expr: null },
+    { kind: 'column', name: 'profiles', detail: 'is_admin' }];
+  const text = judgeLiveRules(rows, [{ table: 'items' }, { table: 'tags', sharedRead: true }]).join('\n');
+  assert.match(text, /notes: privacy rules .* switched off/);
+  assert.match(text, /"items insert" is just "true"/);
+  assert.match(text, /"items update" is just "true"/);
+  assert.match(text, /profiles: .*is_admin/);
+  assert.doesNotMatch(text, /items own|tags/);
+});
+
 test('isolation: the template tables pass on a correctly protected database', async (t) => {
   const { fake, ctx } = await setup(t);
   const r = await isolation(ctx);
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.match(r.details.join('\n'), /items: other users cannot read it; other users cannot edit it; other users cannot delete it; nobody can create rows in another user's name; visitors who are not signed in see nothing/);
+  assert.match(r.details.join('\n'), /items: other users cannot read it; other users cannot edit it; nobody can create rows in another user's name; other users cannot delete it; visitors who are not signed in see nothing/);
   assert.match(r.details.join('\n'), /profiles: other users cannot read it/);
   assert.equal(fake.state.users.size, 0);
   assert.equal(fake.state.items.length, 0);
@@ -129,11 +225,11 @@ test('isolation: a table with no rows to insert asks for an insert example', asy
 const serverTable = [{ table: 'subs', ownerColumn: 'user_id', seed: 'server', insert: { plan_id: 'isolation_test', status: 'active' } }];
 
 test('isolation: a table only the server writes to (seed "server") is tested with a row made by the secret key', async (t) => {
-  const { fake, dir, ctx } = await setup(t);
+  const { fake, dir, ctx } = await setup(t, { tables: ['subs'] });
   await writeFile(path.join(dir, 'supabase', 'isolation.json'), JSON.stringify(serverTable));
-  const r = await isolation(ctx);
+  const r = await isolation({ ...ctx, readLiveRules: async () => ({ rows: [] }) });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.match(r.details.join('\n'), /subs: other users cannot read it; other users cannot edit it; other users cannot delete it; nobody can create rows in another user's name/);
+  assert.match(r.details.join('\n'), /subs: other users cannot read it; other users cannot edit it; nobody can create rows in another user's name; other users cannot delete it/);
   assert.deepEqual(r.warnings, []);
   assert.equal(fake.state.subs.length, 0, 'the test row is removed');
   assert.equal(fake.state.users.size, 0);
@@ -185,7 +281,7 @@ test('isolation: works without a web address (it only talks to Supabase)', async
 });
 
 test('isolation: an explicit "insert" example in isolation.json is used', async (t) => {
-  const { dir, ctx } = await setup(t);
+  const { dir, ctx } = await setup(t, { tables: ['items'] });
   await writeFile(path.join(dir, 'supabase', 'isolation.json'), JSON.stringify([{ table: 'items', ownerColumn: 'user_id', insert: { title: 'hello' } }]));
   const r = await isolation(ctx);
   assert.equal(r.ok, true, JSON.stringify(r));

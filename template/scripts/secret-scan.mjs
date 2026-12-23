@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Looks for keys and passwords in the files git tracks and fails if it finds any.
 // Standalone (Node built-ins only). Runs in the pre-push hook, in CI, and from `verify`.
-// It prints file:line and the kind of key, never the key itself.
+// It prints file:line and the kind of key, never the key itself. When .env.local is here it also looks for its real
+// values, so a key of a kind this file does not know is found too.
 //
 //   node scripts/secret-scan.mjs            scan every tracked file
 //   node scripts/secret-scan.mjs --staged   scan only what is staged for the next commit
@@ -14,11 +15,11 @@
 // Exit code: 0 clean, 1 something found, 2 could not run (not a git repo, bad option).
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 // A key is not part of a longer word: "task_live_..." is not a Stripe key, "sk_live_..." is.
 const NOT_AFTER_WORD = "(?<![A-Za-z0-9_])";
@@ -34,7 +35,24 @@ export const PATTERNS = [
   ["Anthropic API key", /(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}/],
   ["Google OAuth client secret", /(?<![A-Za-z0-9_])GOCSPX-[A-Za-z0-9_-]{20,}/],
   ["Google API key", /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}/],
-  ["Private key block", /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/],
+  ["Stripe webhook secret", new RegExp(`${NOT_AFTER_WORD}whsec_[A-Za-z0-9+/=]{24,}`)],
+  ["ElevenLabs API key", new RegExp(`${NOT_AFTER_WORD}sk_[0-9a-f]{40,}(?![A-Za-z0-9])`)],
+  ["Groq API key", new RegExp(`${NOT_AFTER_WORD}gsk_[A-Za-z0-9]{40,}`)],
+  ["xAI API key", /(?<![A-Za-z0-9_-])xai-[A-Za-z0-9]{40,}/],
+  ["Perplexity API key", /(?<![A-Za-z0-9_-])pplx-[A-Za-z0-9]{40,}/],
+  ["Hugging Face token", new RegExp(`${NOT_AFTER_WORD}hf_[A-Za-z0-9]{30,}`)],
+  ["Replicate API token", new RegExp(`${NOT_AFTER_WORD}r8_[A-Za-z0-9]{30,}`)],
+  ["Slack token", /(?<![A-Za-z0-9_-])xox[abeoprs]-[A-Za-z0-9-]{20,}/],
+  ["Slack webhook address", /hooks\.slack\.com\/services\/T[A-Za-z0-9]+\/B[A-Za-z0-9]+\/[A-Za-z0-9]{16,}/],
+  ["Discord webhook address", /discord(?:app)?\.com\/api\/webhooks\/\d{15,}\/[A-Za-z0-9_-]{40,}/],
+  ["Telegram bot token", /(?<![A-Za-z0-9])\d{8,10}:AA[A-Za-z0-9_-]{32,}/],
+  ["SendGrid API key", /(?<![A-Za-z0-9_-])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}/],
+  ["npm token", new RegExp(`${NOT_AFTER_WORD}npm_[A-Za-z0-9]{36,}`)],
+  ["GitLab token", /(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,}/],
+  ["Shopify token", new RegExp(`${NOT_AFTER_WORD}shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32,}`)],
+  ["DigitalOcean token", new RegExp(`${NOT_AFTER_WORD}do[opr]_v1_[a-f0-9]{60,}`)],
+  ["Database address with its password", /(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/[^\s:/@"'`<>]*:(?!(?:postgres|password|pass|secret|root|user|example|x+|\*+|your[-_a-z]*)@)(?![[<$%{])[^\s:/@"'`<>]{6,}@(?!(?:localhost|127\.0\.0\.1|db|postgres|host|example\.com)(?:[:/]|$))/i],
+  ["Private key block", /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/],
   ["AWS access key id", /(?<![A-Z0-9])AKIA[0-9A-Z]{16}(?![A-Z0-9])/],
   ["GitHub token", new RegExp(`${NOT_AFTER_WORD}(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]{30,}`)],
 ];
@@ -59,19 +77,57 @@ function looksBinary(buffer) {
   return buffer.subarray(0, 8000).includes(0);
 }
 
+/** The text of a file, or null for a picture or a program. Windows PowerShell writes UTF-16, which is full of zeros. */
+export function decode(buffer) {
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.subarray(2).toString("utf16le");
+  if (buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const even = buffer.subarray(2, buffer.length - (buffer.length % 2));
+    return Buffer.from(even).swap16().toString("utf16le");
+  }
+  return looksBinary(buffer) ? null : buffer.toString("utf8");
+}
+
+/** Settings whose value is meant to be seen, or is not a secret at all. */
+const PUBLIC_SETTING = /^NEXT_PUBLIC_|ANON|PUBLISHABLE|PUBLIC/;
+const SECRET_SETTING = /KEY|SECRET|TOKEN|PASSWORD|PASSWD|DATABASE_URL|DB_URL|CREDENTIAL/;
+
+/** [name, value] of the real keys in .env.local, or [] when it is not there (in CI, for example). */
+export function localValues(cwd) {
+  let text;
+  try {
+    text = readFileSync(path.join(cwd, ".env.local"), "utf8");
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!m || PUBLIC_SETTING.test(m[1]) || !SECRET_SETTING.test(m[1])) continue;
+    const value = m[2].replace(/^(["'])(.*)\1$/, "$2");
+    if (value.length >= 12) out.push([m[1], value]);
+  }
+  return out;
+}
+
 /**
  * Scan one file's text. Returns [{ line, pattern }].
  * @param {string} text
+ * @param {[string, string][]} [values]  real keys to look for, from localValues()
  */
-export function scanText(text) {
+export function scanText(text, values = []) {
   const findings = [];
   const lines = text.split(/\r?\n/);
   lines.forEach((line, i) => {
+    const before = findings.length;
     for (const [pattern, re] of PATTERNS) {
       if (re.test(line)) findings.push({ line: i + 1, pattern });
     }
     for (const match of line.matchAll(JWT_RE)) {
       if (isServiceRoleJwt(match[0])) findings.push({ line: i + 1, pattern: "Supabase service_role key" });
+    }
+    if (findings.length === before) {
+      const real = values.find(([, value]) => line.includes(value));
+      if (real) findings.push({ line: i + 1, pattern: `copy of ${real[0]} from .env.local` });
     }
   });
   return findings;
@@ -92,26 +148,31 @@ function listFiles(cwd, staged) {
 function readFor(cwd, file, staged) {
   if (staged) return execFileSync("git", ["show", `:${file}`], { cwd, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
   const full = path.join(cwd, file);
-  if (statSync(full).size > MAX_FILE_BYTES) return null;
   return readFileSync(full);
 }
 
-export function scanRepo({ cwd = process.cwd(), staged = false } = {}) {
+export function scanRepo({ cwd = process.cwd(), staged = false, onSkip = () => {} } = {}) {
   const findings = [];
+  const values = localValues(cwd);
   for (const file of listFiles(cwd, staged)) {
     if (ENV_FILE_RE.test(file) && !ENV_FILE_OK.test(file)) {
       findings.push({ file, line: 0, pattern: "Environment file is tracked by git (it holds keys; remove it with `git rm --cached`)" });
       continue;
     }
-    if (ENV_FILE_OK.test(file) || file.split("/").includes("node_modules")) continue;
+    if (file.split("/").includes("node_modules")) continue;
     let buffer;
     try {
       buffer = readFor(cwd, file, staged);
     } catch {
       continue; // deleted on disk, a submodule, or unreadable: nothing to scan
     }
-    if (!buffer || buffer.length > MAX_FILE_BYTES || looksBinary(buffer)) continue;
-    for (const f of scanText(buffer.toString("utf8"))) findings.push({ file, ...f });
+    const text = decode(buffer);
+    if (text === null) continue;
+    if (buffer.length > MAX_FILE_BYTES) {
+      onSkip(file);
+      continue;
+    }
+    for (const f of scanText(text, values)) findings.push({ file, ...f });
   }
   return findings;
 }
@@ -130,8 +191,9 @@ export function scanRange({ cwd = process.cwd(), range }) {
   if (parts.length === 0 || parts.some((p) => (p.startsWith("-") && !RANGE_FLAGS.has(p)) || p.includes("\0"))) {
     throw new Error("bad range");
   }
-  const out = git(["log", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %h", ...parts, "--"], cwd);
+  const out = git(["log", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--diff-merges=first-parent", "--format=commit %h", ...parts, "--"], cwd);
   const findings = [];
+  const values = localValues(cwd);
   const seen = new Set();
   let commit = "";
   let file = "";
@@ -162,8 +224,8 @@ export function scanRange({ cwd = process.cwd(), range }) {
     if (!inHunk && row.startsWith("+++ ")) {
       const target = row.slice(4).replace(/\t.*$/, "");
       file = target === "/dev/null" ? "" : target.replace(/^b\//, "").replace(/^"|"$/g, "");
-      skip = !file || ENV_FILE_OK.test(file) || file.split("/").includes("node_modules");
-      if (file && !skip && ENV_FILE_RE.test(file)) {
+      skip = !file || file.split("/").includes("node_modules");
+      if (file && !skip && ENV_FILE_RE.test(file) && !ENV_FILE_OK.test(file)) {
         add({ file, line: 0, pattern: "Environment file was committed (it holds keys; remove it with `git rm --cached`)", commit });
       }
       continue;
@@ -176,7 +238,7 @@ export function scanRange({ cwd = process.cwd(), range }) {
       continue;
     }
     if (skip || !row.startsWith("+")) continue;
-    for (const f of scanText(row.slice(1))) add({ file, line: lineNo, pattern: f.pattern, commit });
+    for (const f of scanText(row.slice(1).replaceAll("\0", ""), values)) add({ file, line: lineNo, pattern: f.pattern, commit });
     lineNo++;
   }
   return findings;
@@ -211,8 +273,9 @@ function main(argv) {
   const json = argv.includes("--json");
 
   let findings;
+  const tooBig = [];
   try {
-    findings = range !== null ? scanRange({ range }) : scanRepo({ staged: rest.includes("--staged") });
+    findings = range !== null ? scanRange({ range }) : scanRepo({ staged: rest.includes("--staged"), onSkip: (file) => tooBig.push(file) });
   } catch {
     const message =
       range !== null
@@ -223,8 +286,9 @@ function main(argv) {
     return 2;
   }
 
+  if (tooBig.length > 0 && !json) console.log(`! Not looked at, over 20 MB: ${tooBig.join(", ")}`);
   if (json) {
-    console.log(JSON.stringify({ ok: findings.length === 0, findings }, null, 2));
+    console.log(JSON.stringify({ ok: findings.length === 0, findings, tooBig }, null, 2));
   } else if (findings.length === 0) {
     console.log(range !== null ? "✓ No keys or passwords found in the commits being pushed" : "✓ No keys or passwords found in tracked files");
   } else {

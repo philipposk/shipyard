@@ -52,6 +52,8 @@ test('mentions matches whole words or the host pattern', () => {
   assert.equal(mentions('it sparkles', 'Sparks'), false);
   assert.equal(mentions('quick sparks you capture on the go', 'Sparks'), false);
   assert.equal(mentions('total recall of your chats', 'Recall', 'recall\\.6x7\\.gr'), false);
+  for (const [text, name] of [['Δοκίμασε το Σπίτι σήμερα', 'Σπίτι'], ['I like Yo! a lot', 'Yo!'], ['Café is good', 'Café']]) assert.equal(mentions(text, name), true, name);
+  assert.equal(mentions('Σπίτια', 'Σπίτι'), false);
   assert.equal(mentions('see HTTPS://RECALL.6X7.GR', 'Recall', 'recall\\.6x7\\.gr'), true);
   assert.equal(mentions('see https://sparks.6x7.gr', 'Nope', 'sparks\\.6x7\\.gr'), true);
 });
@@ -82,4 +84,14 @@ test('rootAllowed honours an allowlist (Allow: /$ beats Disallow: /) and decodeE
   assert.equal(rootAllowed(g, 'CCBot'), true);
   assert.equal(rootAllowed(parseRobots('User-agent: *\nAllow: /help\nDisallow: /'), 'GPTBot'), false);
   assert.equal(decodeEntities('a business&#x27;s &amp; &quot;x&quot; &#39;y&#39;'), 'a business\'s & "x" \'y\'');
+});
+
+test('baseline: a refused key stops after the first answers, writes nothing off as "not known" and exits 1', async () => {
+  let calls = 0;
+  const f = async () => { calls++; return new Response('{}', { status: 401 }); };
+  const queries = JSON.stringify(Array.from({ length: 10 }, (_, i) => `q${i}`));
+  const code = await main(['baseline', 'https://x.example', '--name', 'X', '--queries', 'q.json', '--models', 'a,b,c', '--json'], {
+    readFile: async () => queries, readSecrets: async () => new Map([['OPENROUTER_API_KEY', 'k']]), fetch: f, noWrite: true });
+  assert.equal(code, 1);
+  assert.ok(calls <= 8, `${calls} calls`);
 });

@@ -57,6 +57,16 @@ test("switching RLS off is a problem", () => {
   assert.match(findProblems(`${GOOD_TABLE} alter table public.notes disable row level security;`, iso("notes")).join(), /never be switched off/);
 });
 
+test("a rule that is just true is a problem, unless the table is marked as shared reading", () => {
+  const add = (sql) => findProblems(`${GOOD_TABLE} ${sql}`, iso("notes")).join("\n");
+  assert.match(add('create policy "p" on public.notes for insert to authenticated with check (true);'), /policy "p" allows everything/);
+  assert.match(add('create policy "p" on public.notes for update to authenticated using (true) with check (user_id = (select auth.uid()));'), /allows everything/);
+  assert.match(add('create policy "p" on notes for select to authenticated using ((true));'), /sharedRead/);
+  assert.equal(add('create policy "p" on public.notes for all to service_role using (true) with check (true);'), "");
+  const read = `${GOOD_TABLE} create policy "p" on public.notes for select to authenticated using (true);`;
+  assert.deepEqual(findProblems(read, [{ table: "notes", ownerColumn: "user_id", sharedRead: true }]), []);
+});
+
 // ---- (2) views ----------------------------------------------------------------
 
 test("a plain view is flagged: it ignores the privacy rules of its tables", () => {

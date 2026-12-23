@@ -139,7 +139,7 @@ test('fails on locked zoom, missing description and an SPA rewrite without robot
   assert.match(text, /client\/index\.html has no <meta name="description">/);
 });
 
-test('search and launch warnings: robots, sitemap, noindex, shared cookie, image log', async (t) => {
+test('search and launch warnings: robots, sitemap, noindex, image log, no test workflow', async (t) => {
   const dir = await app(t);
   const { rm } = await import('node:fs/promises');
   await rm(path.join(dir, 'src/app/robots.ts'), { force: true });
@@ -156,7 +156,7 @@ test('search and launch warnings: robots, sitemap, noindex, shared cookie, image
   assert.match(w, /No sitemap/);
   assert.match(w, /src\/app\/page\.tsx hard-codes noindex/);
   assert.doesNotMatch(w, /admin\/page\.tsx hard-codes noindex/);
-  assert.match(w, /auth cookie has no domain/);
+  assert.match(w, /no \.github\/workflows folder/);
   assert.match(w, /IMAGE-SOURCES\.md/);
   await writeFile(path.join(dir, 'IMAGE-SOURCES.md'), '| file | source |\n');
   assert.doesNotMatch(((await run(dir)).warnings ?? []).join('\n'), /IMAGE-SOURCES/);
@@ -165,7 +165,7 @@ test('search and launch warnings: robots, sitemap, noindex, shared cookie, image
 test('the full template raises none of the search and launch warnings', async () => {
   const tpl = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'template');
   const w = ((await run(tpl)).warnings ?? []).join('\n');
-  assert.doesNotMatch(w, /No robots|No sitemap|metadataBase or canonical|hard-codes noindex|auth cookie has no domain|IMAGE-SOURCES/);
+  assert.doesNotMatch(w, /No robots|No sitemap|metadataBase or canonical|hard-codes noindex|IMAGE-SOURCES/);
 });
 
 test('adding robots and sitemap clears their warnings', async (t) => {

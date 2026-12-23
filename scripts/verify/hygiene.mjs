@@ -13,7 +13,8 @@
 //      more than 12 functions in a root api/ folder (Vercel Hobby limit), and extensionless relative imports there in an ESM package.
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { stripComments, pass, failed } from './util.mjs';
+import { openingTags } from '../../template/scripts/design-check.mjs';
+import { stripComments, stripCssComments, pass, failed } from './util.mjs';
 
 // A path in a message, written with / on every system (Windows' path.relative gives backslashes).
 const shown = (from, to) => path.relative(from, to).split(path.sep).join('/');
@@ -33,27 +34,42 @@ async function walk(dir, test, out = []) {
   return out;
 }
 
-const HIDDEN_CLASS = /className\s*=\s*["{`][^>]*?(?:^|[\s"'`:])hidden\b/;
+const isHidden = (attrs) => /\bclassName\s*=/.test(attrs) && /(?:^|[\s"'`:{])hidden(?=$|[\s"'`}])/.test(attrs.slice(attrs.search(/\bclassName\s*=/)));
+
+/**
+ * What is left of the content of a link or button for someone who cannot see it: text and `{expressions}`. Icons,
+ * and elements hidden at some screen size, name nothing. "labelled" when a child brings its own name.
+ */
+function spokenContent(inner) {
+  const tags = openingTags(inner, ['[A-Za-z][\\w.]*']);
+  if (tags.some((t) => /aria-label\s*=|\balt\s*=\s*["'{][^"'}]/.test(t.attrs))) return 'labelled';
+  let out = '';
+  let at = 0;
+  for (const t of tags) {
+    if (t.index < at) continue;
+    out += inner.slice(at, t.index);
+    at = t.end;
+    if (!t.selfClosing && isHidden(t.attrs)) {
+      const close = inner.indexOf(`</${t.name}>`, t.end);
+      if (close >= 0) at = close + t.name.length + 3;
+    }
+  }
+  out += inner.slice(at);
+  return out.replace(/<\/[A-Za-z][\w.]*\s*>/g, '\u0000')
+    // `{open ? <Up /> : <Down />}` leaves only a condition: that is a choice between icons, not a name.
+    .replace(/\{[^{}]*?(?:\?|&&)([^{}]*)\}/g, (all, rest) => (/["'`][^"'`]*\w|\b(?!null\b|undefined\b|false\b|true\b)[A-Za-z_$]/.test(rest) ? all : ''))
+    .replace(/\u0000|\{\s*["'`]\s*["'`]\s*\}|[<>/]/g, '').trim();
+}
 
 /** Links/buttons in JSX source with no accessible name. Returns [{ line, snippet }]. Pure: exported for tests. */
 export function unlabeledControls(source) {
   const code = stripComments(source);
   const out = [];
-  const re = /<(Link|a|button)\b([^>]*?)(\/?)>/g;
-  let m;
-  while ((m = re.exec(code))) {
-    const [whole, tag, attrs, selfClose] = m;
-    if (/\baria-label(?:ledby)?\s*=|\btitle\s*=|\{\s*\.\.\./.test(attrs)) continue;
-    if (selfClose) { out.push({ index: m.index, snippet: whole }); continue; }
-    const end = code.indexOf(`</${tag}>`, re.lastIndex);
+  for (const t of openingTags(code, ['Link', 'a', 'button'])) {
+    if (/\baria-label(?:ledby)?\s*=|\btitle\s*=|\{\s*\.\.\./.test(t.attrs)) continue;
+    const end = t.selfClosing ? t.end : code.indexOf(`</${t.name}>`, t.end);
     if (end < 0) continue;
-    let inner = code.slice(re.lastIndex, end);
-    // Text inside elements hidden at some size does not name the control at that size.
-    inner = inner.replace(/<(\w+)\b([^>]*)>[\s\S]*?<\/\1>/g, (all, _t, a) => (HIDDEN_CLASS.test(`className=${a.split('className=')[1] ?? ''}`) && /\bhidden\b/.test(a) ? '' : all));
-    // Elements whose own attributes say aria-label count as a name.
-    if (/aria-label\s*=|\balt\s*=\s*["{][^"}]/.test(inner)) continue;
-    const text = inner.replace(/<[A-Z][\w.]*\b[^>]*\/>/g, '').replace(/<\/?[^>]+>/g, '').trim();
-    if (!text) out.push({ index: m.index, snippet: whole });
+    if (t.selfClosing || !spokenContent(code.slice(t.end, end))) out.push({ index: t.index, snippet: code.slice(t.index, t.end) });
   }
   return out.map((o) => ({ line: code.slice(0, o.index).split('\n').length, snippet: o.snippet.replace(/\s+/g, ' ').slice(0, 90) }));
 }
@@ -147,15 +163,22 @@ const varsIn = (body) => Object.fromEntries([...body.matchAll(/--([\w-]+)\s*:\s*
 /** `color: var(--accent)` where the dark theme's accent (often unchanged from light) fails 4.5:1 on the dark background.
  *  Returns [{ token, ratio, fg, bg }]. Pure: exported for tests. */
 export function darkAccentText(css) {
-  const code = stripComments(css);
+  const code = stripCssComments(css);
   const root = Object.assign({}, ...[...code.matchAll(/:root\s*\{([^}]*)\}/g)].map((m) => varsIn(m[1])));
   const dark = Object.assign({}, ...[...code.matchAll(DARK_BLOCK)].map((m) => varsIn(m[1])));
   if (!Object.keys(dark).length) return [];
   const bgName = ['background', 'bg', 'surface', 'card'].find((n) => /^#[0-9a-f]{3,6}$/i.test(dark[n] ?? ''));
   if (!bgName) return [];
-  const used = new Set([...code.matchAll(/(?:^|[;{\s])color\s*:\s*var\(--(accent[\w-]*|primary[\w-]*|brand[\w-]*)\)/g)].map((m) => m[1]));
+  const used = new Set();
+  for (const rule of code.matchAll(/\{([^{}]*)\}/g)) {
+    // A rule that sets its own background (an accent button) does not show this text on the page background.
+    if (/(?:^|[;\s])background(?:-color)?\s*:\s*(?!transparent|none|inherit)/.test(rule[1])) continue;
+    for (const m of rule[1].matchAll(/(?:^|[;\s])color\s*:\s*var\(--(accent[\w-]*|primary[\w-]*|brand[\w-]*)\)/g)) used.add(m[1]);
+  }
   const out = [];
   for (const token of used) {
+    // The text colour for on top of the accent, whatever it is called: never meant for the page background.
+    if (/(?:^|-)(?:contrast|foreground|fg|on|ink)(?:-|$)/.test(token)) continue;
     const fg = dark[token] ?? root[token];
     if (!/^#[0-9a-f]{3,6}$/i.test(fg ?? '')) continue;
     const ratio = contrast(fg, dark[bgName]);
@@ -229,7 +252,7 @@ export async function check(ctx) {
   const styles = await walk(srcDir, (n) => /\.(css|scss)$/.test(n));
   const SLOW = /\b(border(?:-[a-z]+)*|width|height|top|left|right|bottom|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|box-shadow|background-color|color|filter)\b/;
   for (const f of styles) {
-    const css = stripComments(await readFile(f, 'utf8'));
+    const css = stripCssComments(await readFile(f, 'utf8'));
     for (const m of css.matchAll(/@keyframes\s+([\w-]+)\s*\{([\s\S]*?\})\s*\}/g)) {
       const props = [...m[2].matchAll(/([a-z-]+)\s*:/g)].map((x) => x[1]).filter((p) => SLOW.test(p) && p !== 'transform' && p !== 'opacity');
       if (props.length) warnings.push(`${shown(dir, f)} @keyframes ${m[1]} animates ${[...new Set(props)].join(', ')}. Animate transform and opacity only (e.g. a scaled pseudo-element instead of border)`);
@@ -285,6 +308,9 @@ export async function check(ctx) {
     const ci = ciTypeCheck(await Promise.all(workflows.map((wf) => readFile(wf, 'utf8'))), pkg);
     if (ci.tests && !ci.typed) problems.push('CI runs the tests but never type-checks. next build type-checks every .ts file, tests included, while the test runner only strips the types, so a typo passes CI and breaks the production build. Add a "npm run typecheck" step (tsc --noEmit) before the tests');
   }
+  // The template comes with a workflow that runs the tests. Without one, nothing stops a broken change.
+  if (!workflows.length && (await exists(path.join(dir, '.shipyard-app.json')))) warnings.push('There is no .github/workflows folder, so nobody runs the tests when the code changes. Copy test.yml back from the Shipyard template');
+  else if (workflows.length && !(await Promise.all(workflows.map((wf) => readFile(wf, 'utf8')))).some((t) => ciTypeCheck([t], pkg).tests)) warnings.push('No workflow in .github/workflows runs the tests, so a broken change can go online');
   if (workflows.length) details.push(`${workflows.length} workflow file(s) checked`);
 
   // 4. Sign-in routes and missing env.
@@ -345,11 +371,6 @@ export async function check(ctx) {
       }
     }
   }
-  const appMeta = await readJson(path.join(dir, '.shipyard-app.json'));
-  if (appMeta?.shared) {
-    const cookieFile = await readFile(path.join(srcDir, 'lib', 'supabase', 'cookies.ts'), 'utf8').catch(() => '');
-    if (cookieFile && !/\bdomain\s*:/.test(stripComments(cookieFile))) warnings.push('This app shares its Supabase project but its auth cookie has no domain, so people must sign in again on each subdomain. If the apps share one domain, set domain: ".<domain>" in production (see new-app references/shared-sign-in.md)');
-  }
   const IMG = /\.(jpe?g|png|webp|gif|avif)$/i;
   const images = (await walk(path.join(dir, 'public'), (n) => IMG.test(n))).filter((f) => !/(^|[\\/])(icon|apple-touch|favicon|og-image|logo)[^\\/]*$/i.test(f));
   if (images.length && !(await anyOf(['IMAGE-SOURCES.md', 'docs/image-sources.md', 'image-sources.md'].map((n) => path.join(dir, n))))) warnings.push(`${images.length} image(s) in public/ but no IMAGE-SOURCES.md licence log. List each image's source and licence; replace unknown ones, especially real people's faces (see launch references/image-rights.md)`);
@@ -378,6 +399,6 @@ export async function check(ctx) {
   }
 
   const extra = warnings.length ? { warnings } : {};
-  if (problems.length) return failed(name, `${problems.length} problem(s) that break accessibility, search or CI`, [...problems, ...warnings.map((w) => `warning: ${w}`)], extra);
-  return pass(name, 'names, search settings, CI and sign-in routes look right', [...details, ...warnings.map((w) => `warning: ${w}`)], extra);
+  if (problems.length) return failed(name, `${problems.length} problem(s) that break accessibility, search or CI`, problems, { details, ...extra });
+  return pass(name, 'names, search settings, CI and sign-in routes look right', details, extra);
 }

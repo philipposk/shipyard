@@ -20,6 +20,8 @@ const PLAIN = {
   'native-alert': 'a browser pop-up',
   'small-input-text': 'input text under 16px',
   'tip-box': 'a "Tip:" box',
+  'hard-coded-brand': 'the app\'s name or slogan typed in',
+  'brand-name-typed': 'a word that is also the app\'s name',
 };
 
 export async function check(ctx) {
@@ -37,15 +39,17 @@ export async function check(ctx) {
     parsed = null;
   }
 
+  // Rules about wording can be wrong about a good sentence, so they are shown and never fail the check.
+  const warnings = (parsed?.warnings ?? []).slice(0, MAX_SHOWN).map((f) => `${f.file}:${f.line} ${PLAIN[f.rule] ?? f.rule}: ${f.hint}`);
   if (res.code === 0 && parsed?.ok) {
-    return pass(name, 'no design-rule problems', [`checked ${parsed.scanned} source files`]);
+    return pass(name, 'no design-rule problems', [`checked ${parsed.scanned} source files`], { warnings });
   }
   if (res.code === 1 && Array.isArray(parsed?.findings)) {
     const lines = parsed.findings.map((f) => `${f.file}:${f.line} ${PLAIN[f.rule] ?? f.rule}: ${f.hint}`);
     const shown = lines.slice(0, MAX_SHOWN);
     if (lines.length > shown.length) shown.push(`...and ${lines.length - shown.length} more (run npm run check:design in the app for the full list)`);
     const n = parsed.findings.length;
-    return failed(name, `${n} design-rule problem${n === 1 ? '' : 's'}`, shown);
+    return failed(name, `${n} design-rule problem${n === 1 ? '' : 's'}`, shown, { warnings });
   }
   return failed(name, 'the design check could not run', [parsed?.error ?? 'it needs Node and the app\'s src folder']);
 }

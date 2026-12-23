@@ -164,14 +164,16 @@ export async function main(argv) {
     notRun: CHECK_NAMES.filter((n) => !selected.includes(n)),
   };
 
+  const full = result.notRun.length === 0;
   // Save the result (best effort: a read-only folder must not hide the report).
   try {
     await mkdir(path.join(appDir, '.shipyard'), { recursive: true });
-    await writeFile(path.join(appDir, '.shipyard', 'verify.json'), `${JSON.stringify(result, null, 2)}\n`);
+    await writeFile(path.join(appDir, '.shipyard', full ? 'verify.json' : 'verify-partial.json'), `${JSON.stringify(result, null, 2)}\n`);
   } catch {
     if (!args.json) log.warn('Could not save .shipyard/verify.json in the app folder.');
   }
-  if (profileApp) {
+  // Only a full run is the app's status: "just the keys were fine" must not replace "3 checks failed".
+  if (profileApp && full) {
     try {
       await upsertApp({ slug: profileApp.slug, lastVerify: summarizeForProfile(result) });
     } catch {

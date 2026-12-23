@@ -33,8 +33,11 @@ test("there is at least one table to protect", () => {
   assert.ok(relations(allSql).tables.length > 0);
 });
 
-test("isolation.json entries have a real column name", () => {
-  for (const entry of isolation) assert.match(entry.ownerColumn, /^[a-z_][a-z0-9_]*$/);
+test("isolation.json entries have a real column name, or say why their rows belong to nobody", () => {
+  for (const entry of isolation) {
+    if (entry.noOwner) assert.ok(entry.noOwner.length >= 10, `${entry.table}: "noOwner" needs a reason in plain words`);
+    else assert.match(entry.ownerColumn, /^[a-z_][a-z0-9_]*$/);
+  }
 });
 
 // One check for every rule: RLS on every table (with or without "public." or quotes), every table and view listed

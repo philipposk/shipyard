@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { normFile, planWaves } from '../scripts/review/plan-waves.mjs';
+import { normFile, planWaves, filesOverlap } from '../scripts/review/plan-waves.mjs';
 import { DEFAULT_SCRIPT, headphonesDefault, parseScript } from '../scripts/review/voice-test.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -61,6 +61,14 @@ test('planWaves: batches that share a file never land in the same wave', () => {
     assert.equal(new Set(files).size, files.length, `wave ${w} shares a file`);
   }
   assert.equal(waves.flat().length, batches.length);
+});
+
+test('filesOverlap: folders and patterns cover the files inside them; [id] folders are names', () => {
+  for (const [a, b] of [['src/**', 'src/lib/a.ts'], ['src/lib/', 'src/lib/a.ts'], ['src/*.ts', 'src/**/x.ts'], ['src/lib', 'src/lib/a.ts']]) {
+    assert.equal(filesOverlap(a, b), true, `${a} ${b}`);
+    assert.equal(filesOverlap(b, a), true, `${b} ${a}`);
+  }
+  for (const [a, b] of [['src/lib/**', 'src/app/a.ts'], ['src/a.ts', 'src/a.tsx'], ['app/[id]/a.ts', 'app/[id]/b.ts']]) assert.equal(filesOverlap(a, b), false, `${a} ${b}`);
 });
 
 test('planWaves: --skip leaves findings out, --strong marks areas, bad input is refused', () => {

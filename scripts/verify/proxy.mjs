@@ -3,6 +3,8 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { stripComments, readAppFile, pass, failed } from './util.mjs';
+import { knownPublicApi, covers } from './api-routes.mjs';
+import { readAllow, ALLOW_FILE } from './allow.mjs';
 
 const exists = async (p) => stat(p).then(() => true, () => false);
 
@@ -40,7 +42,39 @@ export function readStringList(code, listName) {
   return [...m[1].matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`([^`$]*)`/g)].map((x) => x[1] ?? x[2] ?? x[3]);
 }
 
-const covers = (prefix, pathname) => pathname === prefix || pathname.startsWith(`${prefix.replace(/\/$/, '')}/`);
+// Pages that belong to one person or to admins. They must never be on the public list.
+const PRIVATE_PAGES = ['/admin', '/settings', '/profile', '/items'];
+
+/** Entries of PUBLIC_PREFIXES that open more than they should. Pure: exported for tests. */
+export function tooPublic(prefixes, allowedApi) {
+  const out = [];
+  for (const raw of prefixes) {
+    const p = raw.replace(/\/+$/, '');
+    if (p === '') out.push(`"${raw}" is in PUBLIC_PREFIXES, which makes every page public. Remove it: the home page is already public`);
+    else if (PRIVATE_PAGES.some((x) => covers(x, p) || covers(p, x))) out.push(`"${raw}" is in PUBLIC_PREFIXES, so people who are not signed in can open it. Remove it`);
+    else if ((p === '/api' || p.startsWith('/api/')) && !allowedApi.some((a) => covers(a, p))) {
+      out.push(`"${raw}" is in PUBLIC_PREFIXES, so anyone can call it without signing in. Remove it. If it really is public, write it with a reason under "publicApi" in ${ALLOW_FILE}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Private paths that the `matcher` in proxy.ts leaves out, so the login gate never runs for them. Only the
+ * "everything except" pattern of the template can be read this way; other patterns return []. Pure: exported for tests.
+ */
+export function matcherGaps(code) {
+  const at = code.search(/\bmatcher\s*:/);
+  if (at === -1) return [];
+  const patterns = [...code.slice(at).matchAll(/"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'/g)]
+    .map((m) => (m[1] ?? m[2]).replace(/\\\\/g, '\\')).filter((x) => x.startsWith('/'));
+  if (!patterns.some((x) => x.includes('(?!'))) return [];
+  const res = [];
+  for (const x of patterns) {
+    try { res.push(new RegExp(`^${x.replace(/\/:\w+\*/g, '(?:/.*)?').replace(/\/:\w+/g, '/[^/]+')}$`)); } catch { return []; }
+  }
+  return ['/api/profile', '/api/any-route', '/admin/health', '/settings'].filter((p) => !res.some((re) => re.test(p)));
+}
 
 export async function check(ctx) {
   const name = 'proxy';
@@ -85,6 +119,14 @@ export async function check(ctx) {
     details.push('no routes under api/auth to check');
   }
 
+  // 3b. Nothing private is public, and the gate runs for every private path.
+  const allow = await readAllow(ctx.appDir);
+  const open = [...tooPublic(publicList ?? [], [...(await knownPublicApi()), ...allow.publicApi.keys()]), ...tooPublic(readStringList(code, 'BEARER_API_PREFIXES')?.filter((p) => !p.startsWith('/api/') || p === '/api/') ?? [], [])];
+  problems.push(...open);
+  const gaps = matcherGaps(code);
+  for (const g of gaps) problems.push(`the matcher in proxy.ts leaves out ${g}, so nothing checks the login there. Only static files may be left out`);
+  if (publicList && open.length === 0 && gaps.length === 0) details.push('no private page or API route is on the public list');
+
   // 4. The login cookie name is set in one place and used everywhere.
   const cookiesPath = await firstExisting([
     path.join(srcDir, 'lib', 'supabase', 'cookies.ts'),
@@ -100,12 +142,15 @@ export async function check(ctx) {
       problems.push('cookies.ts has no AUTH_COOKIE_NAME');
     } else {
       const slug = (await readAppFile(ctx.appDir))?.slug ?? ctx.app?.slug;
+      const sharedLogin = allow.sharedLogin; // the owner chose one sign-in for several apps on one domain
       if (/[<>]/.test(cookieName)) problems.push(`the login cookie name "${cookieName}" still has a setup placeholder in it`);
       else if (!/^sb-.+-auth$/.test(cookieName)) problems.push(`the login cookie name "${cookieName}" should look like sb-<app>-auth`);
-      else if (slug && cookieName !== `sb-${slug}-auth`) problems.push(`the login cookie name is "${cookieName}" but should be "sb-${slug}-auth" so apps do not share logins`);
+      else if (slug && !sharedLogin && cookieName !== `sb-${slug}-auth`) problems.push(`the login cookie name is "${cookieName}" but should be "sb-${slug}-auth" so apps do not share logins. If one sign-in for several apps is what you want, write the reason under "sharedLogin" in ${ALLOW_FILE}`);
       else details.push(`login cookie is ${cookieName}`);
 
-      if (/\bdomain\s*:/.test(cookieCode)) problems.push('cookies.ts sets a cookie domain, which would share the login with other apps on the same site');
+      const hasDomain = /\bdomain\s*:/.test(cookieCode);
+      if (hasDomain && !sharedLogin) problems.push(`cookies.ts sets a cookie domain, which shares the login with other apps on the same site. If that is what you want, write the reason under "sharedLogin" in ${ALLOW_FILE}`);
+      if (!hasDomain && sharedLogin) problems.push(`${ALLOW_FILE} says this app shares its sign-in with other apps, but cookies.ts sets no cookie domain, so people have to sign in again in each app (see new-app references/shared-sign-in.md)`);
     }
 
     // Every Supabase client must use the shared cookie options, or sign-in "works" but the next page forgets you.
@@ -150,7 +195,7 @@ export async function check(ctx) {
     if (!code.includes('gateFetch(') || !code.includes('AUTH_DEADLINE_MS')) {
       problems.push('proxy.ts does not limit how long it waits for Supabase (gateFetch and AUTH_DEADLINE_MS)');
     }
-    if (!code.includes('matchesPrefix(pathname, "/api/health")')) {
+    if (!/matchesPrefix\(\s*pathname\s*,\s*["'`]\/api\/health["'`]\s*,?\s*\)/.test(code)) {
       problems.push('proxy.ts calls Supabase before /api/health can answer, so a stuck database hides the outage');
     }
   }

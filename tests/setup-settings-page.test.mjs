@@ -165,6 +165,7 @@ test('esc, formatTime, describeVerify', () => {
   assert.match(describeVerify({ ok: false, failed: 0 }).html, /Not verified/);
   assert.match(describeVerify({ status: 'FAILED', failures: [1] }).html, /Failed, 1 problem</);
   assert.match(describeVerify({}).html, /Checked/);
+  assert.match(describeVerify({ ok: true, failed: 0, skipped: 3 }).html, /Passed, but 3 checks could not run/);
 });
 
 test('keys: saved, odd format and missing are told apart; names only', () => {
