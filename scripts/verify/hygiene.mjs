@@ -202,6 +202,30 @@ export function eagerClients(source) {
   return out;
 }
 
+/** Redirects to an address taken straight from the link: a stranger's link then leads through this app to a trap.
+ *  Returns line numbers. Pure: exported for tests. */
+export function openRedirects(source) {
+  const code = stripComments(source);
+  const lineAt = (i) => code.slice(0, i).split('\n').length;
+  const fromLink = String.raw`(?:searchParams\.get|url\.searchParams\.get|nextUrl\.searchParams\.get)\(`;
+  const names = [...code.matchAll(new RegExp(`\\b(?:const|let|var)\\s+(\\w+)\\s*=(?!\\s*safeNext)\\s*[\\w.()\\s]*?${fromLink}`, 'g'))].map((m) => m[1]);
+  const out = [];
+  for (const m of code.matchAll(/\b(?:redirect|permanentRedirect)\s*\(([^;\n]*)/g)) {
+    if (/safeNext\(/.test(m[1])) continue;
+    if (new RegExp(fromLink).test(m[1]) || names.some((n) => new RegExp(`^\\s*(?:new URL\\(\\s*)?${n}\\b`).test(m[1]))) out.push(lineAt(m.index));
+  }
+  return out;
+}
+
+/** HTML put on the page as it is, from something other than a fixed text. Returns line numbers. Pure: exported for tests. */
+export function rawHtml(source) {
+  const code = stripComments(source);
+  // A name given to a piece of text in this same file, or imported in capitals, is the developer's own.
+  const ownText = (name) => /^[A-Z][A-Z0-9_]*$/.test(name) || (/^\w+$/.test(name) && new RegExp(`\\bconst\\s+${name}\\s*=\\s*(?:["'\`]|JSON\\.stringify)`).test(code));
+  return [...code.matchAll(/dangerouslySetInnerHTML\s*=\s*\{\{\s*__html\s*:\s*([^}]*)/g)]
+    .filter((m) => !/^\s*(?:["'`][^$]*$|JSON\.stringify\(|sanitize\w*\(|DOMPurify\.)/.test(m[1]) && !ownText(m[1].trim())).map((m) => code.slice(0, m.index).split('\n').length);
+}
+
 /** Paths (relative to api/, forward slashes) that Vercel deploys as separate functions. Files or folders starting with _ are not. Pure. */
 export function vercelApiFunctions(relPaths) {
   return relPaths.filter((p) => /\.(m?js|cjs|ts|mts)$/.test(p) && !/\.(test|spec|d)\.[^.]+$/.test(p) && !p.split('/').some((seg) => seg.startsWith('_')));
@@ -374,6 +398,13 @@ export async function check(ctx) {
   const IMG = /\.(jpe?g|png|webp|gif|avif)$/i;
   const images = (await walk(path.join(dir, 'public'), (n) => IMG.test(n))).filter((f) => !/(^|[\\/])(icon|apple-touch|favicon|og-image|logo)[^\\/]*$/i.test(f));
   if (images.length && !(await anyOf(['IMAGE-SOURCES.md', 'docs/image-sources.md', 'image-sources.md'].map((n) => path.join(dir, n))))) warnings.push(`${images.length} image(s) in public/ but no IMAGE-SOURCES.md licence log. List each image's source and licence; replace unknown ones, especially real people's faces (see launch references/image-rights.md)`);
+
+  // 6b. Two holes that no other check looks for.
+  for (const f of await walk(srcDir, (n) => /\.(ts|tsx|js|jsx)$/.test(n) && !/\.test\./.test(n))) {
+    const text = await readFile(f, 'utf8');
+    for (const line of openRedirects(text)) problems.push(`${shown(dir, f)}:${line} sends people to an address taken from the link, so a stranger can use your site to lead them to a fake one. Wrap it in safeNext() from src/lib/safe-next.mjs`);
+    for (const line of rawHtml(text)) warnings.push(`${shown(dir, f)}:${line} puts HTML on the page as it is (dangerouslySetInnerHTML). If any of it comes from a person, they can run code in other people's browsers. Show it as text, or clean it first`);
+  }
 
   // 7. Builds that need secrets, and Vercel's root api/ folder.
   const serverFiles = [

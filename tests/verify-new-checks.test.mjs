@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import { check as hygiene, darkAccentText, unlabeledControls } from '../scripts/verify/hygiene.mjs';
+import { check as hygiene, darkAccentText, unlabeledControls, openRedirects, rawHtml } from '../scripts/verify/hygiene.mjs';
 import { check as design } from '../scripts/verify/design.mjs';
 import { check as proxy, tooPublic, matcherGaps } from '../scripts/verify/proxy.mjs';
 import { check as database } from '../scripts/verify/database.mjs';
@@ -83,6 +83,14 @@ test('icon buttons are found behind an arrow function, a choice between icons an
     '<Link href="/x"><Icon /> {item.name}</Link>',
     '<button aria-label={open ? "Close" : "Open"} onClick={() => f()}><X /></button>',
   ]) assert.deepEqual(unlabeledControls(src), [], src);
+});
+
+test('redirects to an address from the link and raw HTML are found; safe ones are not', () => {
+  assert.deepEqual(openRedirects('const to = req.nextUrl.searchParams.get("to");\nreturn NextResponse.redirect(to);'), [2]);
+  assert.deepEqual(openRedirects('redirect(url.searchParams.get("next") ?? "/");'), [1]);
+  assert.deepEqual(openRedirects('const n = safeNext(url.searchParams.get("next"), "/");\nredirect(n);\nredirect(new URL("/x", url));'), []);
+  assert.deepEqual(rawHtml('<p dangerouslySetInnerHTML={{ __html: note.body }} />'), [1]);
+  assert.deepEqual(rawHtml('<script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} /><script dangerouslySetInnerHTML={{ __html: JSON.stringify(data) }} />'), []);
 });
 
 // ---- keys ----

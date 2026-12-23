@@ -51,7 +51,7 @@ export const PATTERNS = [
   ["GitLab token", /(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,}/],
   ["Shopify token", new RegExp(`${NOT_AFTER_WORD}shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32,}`)],
   ["DigitalOcean token", new RegExp(`${NOT_AFTER_WORD}do[opr]_v1_[a-f0-9]{60,}`)],
-  ["Database address with its password", /(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/[^\s:/@"'`<>]*:(?!(?:postgres|password|pass|secret|root|user|example|x+|\*+|your[-_a-z]*)@)(?![[<$%{])[^\s:/@"'`<>]{6,}@(?!(?:localhost|127\.0\.0\.1|db|postgres|host|example\.com)(?:[:/]|$))/i],
+  ["Database address with its password", /(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/[^\s:/@"'`<>]*:(?!(?:postgres|password|pass|secret|root|user|example|x+|\*+|your[-_a-z]*)@)(?![[<$%{])[^\s:/@"'`<>]{6,}@(?!(?:localhost|127\.0\.0\.1|db|postgres|host|(?:[\w-]+\.)*example\.(?:com|org|net))(?:[:/]|$))/i],
   ["Private key block", /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/],
   ["AWS access key id", /(?<![A-Z0-9])AKIA[0-9A-Z]{16}(?![A-Z0-9])/],
   ["GitHub token", new RegExp(`${NOT_AFTER_WORD}(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]{30,}`)],
