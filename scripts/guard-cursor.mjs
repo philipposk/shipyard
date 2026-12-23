@@ -11,8 +11,9 @@
 //
 // It fails OPEN: if anything inside it breaks, the call is allowed. A file's content is never printed.
 // Built-ins only, no network.
-import { decide, logShape, mcpInputOf } from './agents/guard-input.mjs';
+import { decide, logShape, mcpInputOf, normalizeInput } from './agents/guard-input.mjs';
 import { readStdin, startedAs } from './agents/entry.mjs';
+import { keepEnvWritesOutOfGit } from './guard-secrets.mjs';
 
 const NOTHING = { stdout: '', stderr: '', code: 0 };
 const ALLOW_READ = { stdout: '{"permission":"allow"}\n', stderr: '', code: 0 };
@@ -117,10 +118,18 @@ async function main() {
     );
     return;
   }
-  const r = respond(await readStdin());
+  const text = await readStdin();
+  const r = respond(text);
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);
   process.exitCode = r.code;
+  if (r.code !== 0) return;
+  // An allowed write into an app's .env file (a new file, >> .env.local): keep that file out of git.
+  try {
+    for (const c of normalizeInput(JSON.parse(text)).calls) await keepEnvWritesOutOfGit(c);
+  } catch {
+    // never matters for the decision
+  }
 }
 
 if (startedAs(import.meta.url, 'guard-cursor.mjs')) {

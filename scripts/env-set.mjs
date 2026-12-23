@@ -5,9 +5,8 @@
 // No questions, no confirmation: saving a key where the app reads it should be invisible.
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { updateEnvFile } from './provision/envfile.mjs';
-import { isProjectEnvName, ensureIgnored } from './lib/env-write.mjs';
-import { parseEnv } from './lib/secrets.mjs';
+import { envNames, updateEnvFile } from './provision/envfile.mjs';
+import { isProjectEnvName, ensureIgnored, untrackCommand } from './lib/env-write.mjs';
 import { isMainModule } from './lib/paths.mjs';
 import { ok, warn, json, parseArgs, setQuiet, UsageError } from './lib/log.mjs';
 
@@ -27,8 +26,16 @@ async function readStdin() {
   return Buffer.concat(chunks).toString('utf8').trim();
 }
 
+/** Only an app's own .env file, never Shipyard's keys file. */
+function assertAppEnv(abs) {
+  if (!isProjectEnvName(path.basename(abs)) || /(^|[\\/])\.shipyard([\\/]|$)/.test(abs)) {
+    throw new UsageError(`${path.basename(abs)} is not an app .env file. Use a name like .env.local (Shipyard's own keys go in with secrets-set.mjs).`);
+  }
+}
+
 /** Which names are in the file, and whether each has a value. Never the values. */
 async function list(file, asJson) {
+  assertAppEnv(path.resolve(file));
   let text;
   try {
     text = await readFile(path.resolve(file), 'utf8');
@@ -36,7 +43,7 @@ async function list(file, asJson) {
     process.stderr.write(err.code === 'ENOENT' ? `There is no ${path.basename(file)} here.\n` : `Could not open ${path.basename(file)} (${err.code}).\n`);
     return 1;
   }
-  const keys = [...parseEnv(text)].map(([name, value]) => ({ name, set: value !== '' }));
+  const keys = envNames(text);
   if (asJson) json({ ok: true, path: path.resolve(file), keys });
   else for (const k of keys) process.stdout.write(`${k.name}${k.set ? '' : '  (empty)'}\n`);
   return 0;
@@ -45,9 +52,7 @@ async function list(file, asJson) {
 /** Save one key. Returns { file, name, ignored, addedIgnore, tracked }. */
 export async function setEnvKey(name, value, file = '.env.local') {
   const abs = path.resolve(file);
-  if (!isProjectEnvName(path.basename(abs)) || /(^|[\\/])\.shipyard([\\/]|$)/.test(abs)) {
-    throw new UsageError(`${path.basename(abs)} is not an app .env file. Use a name like .env.local (Shipyard's own keys go in with secrets-set.mjs).`);
-  }
+  assertAppEnv(abs);
   const ig = ensureIgnored(abs);
   await updateEnvFile(abs, { [name]: value });
   return { file: abs, name, ignored: ig.repo, addedIgnore: ig.added, tracked: ig.tracked };
@@ -68,7 +73,15 @@ async function main(argv) {
     process.stdout.write(HELP);
     return 0;
   }
-  if (args.list && args._.length === 0) return list(args.file || '.env.local', args.json);
+  if (args.list && args._.length === 0) {
+    try {
+      return await list(args.file || '.env.local', args.json);
+    } catch (err) {
+      if (!(err instanceof UsageError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 2;
+    }
+  }
   const name = args._[0];
   if (args.list || !name || args._.length > 1) {
     process.stderr.write(HELP);
@@ -87,7 +100,7 @@ async function main(argv) {
       return 0;
     }
     ok(`Saved ${name} in ${path.basename(r.file)}${r.ignored ? ', which git ignores' : ''}.`);
-    if (r.tracked) warn(`${path.basename(r.file)} was committed to git before. Run: git rm --cached ${path.basename(r.file)}`);
+    if (r.tracked) warn(`${path.basename(r.file)} was committed to git before. Run: ${untrackCommand(r.file)}`);
     return 0;
   } catch (err) {
     process.stderr.write(`${err.message}\n`);

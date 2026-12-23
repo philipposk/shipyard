@@ -139,6 +139,7 @@ function pluginRoots(env) {
  * Split a shell command into simple commands. Not a full shell parser, just
  * enough to see which program runs and what it is given. Each segment:
  *   { words: [unquoted words], unsafe: true if it has a redirect or $( ) / backticks,
+ *     opens, closes: how many ( ) or $( ) start and end just before it,
  *     sep: what ended it ('|' = its output goes to the next one), sub: it starts a $( ), literals: word numbers with a single-quoted $ }
  * Text after a `#` is a comment: it is left out, and kept in `segments.comments`.
  * `$(...)` and backticks start a new segment for what runs inside them.
@@ -152,6 +153,15 @@ export function splitCommand(cmd) {
   let literal = false; // the word has a $ inside single quotes, so nothing is filled in there
   let literals = new Set();
   let sub = false; // this segment starts a $( ) or backtick
+  let opens = 0;
+  let closes = 0;
+  let depth = 0;
+  let tick = false;
+  const open = () => opens++;
+  const close = () => {
+    if (opens > 0) opens--;
+    else if (closes < depth) closes++;
+  };
   segments.comments = '';
 
   const endWord = () => {
@@ -166,7 +176,10 @@ export function splitCommand(cmd) {
   const endSegment = (sep = '') => {
     endWord();
     if (words.length > 0 || unsafe) {
-      segments.push({ words, unsafe, sep, sub, literals });
+      segments.push({ words, unsafe, sep, sub, literals, opens, closes });
+      depth += opens - closes;
+      opens = 0;
+      closes = 0;
       sub = false;
     }
     words = [];
@@ -216,6 +229,9 @@ export function splitCommand(cmd) {
       endSegment();
       if (c === '$') i++;
       sub = true;
+      if (c === '`' && tick) close();
+      else open();
+      if (c === '`') tick = !tick;
     } else if (c === '#' && !hasWord && (i === 0 || /[\s;&|(]/.test(s[i - 1]))) {
       const end = s.indexOf('\n', i);
       segments.comments += `${s.slice(i, end === -1 ? s.length : end)}\n`;
@@ -229,6 +245,8 @@ export function splitCommand(cmd) {
       hasWord = true;
     } else if (c === ';' || c === '|' || c === '&' || c === '\n' || c === '\r' || c === '(' || c === ')') {
       endSegment(c === '|' && s[i + 1] !== '|' && s[i - 1] !== '|' ? '|' : '');
+      if (c === '(') open();
+      else if (c === ')') close();
     } else if (c === ' ' || c === '\t') {
       endWord();
     } else {
@@ -312,13 +330,17 @@ function isTrustedInvocation(segments, env) {
 const NAME_ONLY = new Set(['ls', 'stat', 'test', '[', '[[', 'rm', 'chmod', 'dir', 'touch', 'wc', 'du', 'basename', 'dirname', 'realpath', 'readlink', 'new-item', 'test-path', 'remove-item']);
 const NAME_ONLY_GIT = new Set(['check-ignore', 'ls-files', 'rm', 'status', 'mv', 'reset']);
 const gitSub = (args) => args.find((a, k) => !a.startsWith('-') && args[k - 1] !== '-C' && args[k - 1] !== '-c');
+// Flags that make git show the lines themselves, also next to --stat or --name-only.
+const GIT_SHOWS_LINES = /^-([pumWGSL]|U\d*)|^--(patch|cc|unified|word-diff|color-words|binary|function-context|remerge-diff|diff-merges|pickaxe)/;
 function onlyTouchesName({ name, args }) {
   if (NAME_ONLY.has(name)) return !args.some((a) => a.startsWith('--files0-from'));
   if (name !== 'git') return false;
   const sub = gitSub(args);
   if (NAME_ONLY_GIT.has(sub)) return !args.some((a) => (sub === 'status' && /^-(v|vv)$|^--verbose$/.test(a)) || a.startsWith('--pathspec-from-file'));
-  if (sub === 'diff') return args.some((a) => /^--(name-only|name-status|stat|quiet)$/.test(a));
-  return sub === 'log' && !args.some((a) => /^-([pucSG]|U\d*)|^--(patch|cc|unified)/.test(a));
+  const own = args.slice(args.indexOf(sub) + 1);
+  const showsLines = own.some((a) => GIT_SHOWS_LINES.test(a) || (sub === 'log' && a.startsWith('-c')));
+  if (sub === 'diff') return !showsLines && own.some((a) => /^--(name-only|name-status|stat|quiet)$/.test(a));
+  return sub === 'log' && !showsLines;
 }
 
 // Programs allowed to be pointed at the whole ~/.shipyard folder or a glob inside it.
@@ -646,8 +668,9 @@ const WALK_MS = 1500;
  * Is there really a keys file (or a CLI login file) somewhere below this folder? Looks at names only.
  * node_modules and .git are skipped: they hold no keys of yours and are most of the files.
  * Too much to look through counts as yes. `only`: the file names the command would open ([] = all), `skip`: the ones it leaves out.
+ * `follow`: the command also goes through links to other folders (grep -R, rg -L, find -L).
  */
-export function keysBelow(root, { only = [], skip = [], skipDirs = [] } = {}, home = null) {
+export function keysBelow(root, { only = [], skip = [], skipDirs = [], follow = false } = {}, home = null) {
   // The whole disk: the home folder is in there somewhere, also on Windows, where `/` is not written as its parent.
   if (/^(?:[A-Za-z]:)?\/*$/.test(root)) return true;
   if (home && (root === home || aboveHome(root, home))) return true;
@@ -660,6 +683,7 @@ export function keysBelow(root, { only = [], skip = [], skipDirs = [] } = {}, ho
   const end = Date.now() + WALK_MS;
   let left = WALK_MAX;
   const queue = [root];
+  const been = new Set(); // links can go round in circles
   while (queue.length) {
     const dir = queue.pop();
     let d;
@@ -671,15 +695,30 @@ export function keysBelow(root, { only = [], skip = [], skipDirs = [] } = {}, ho
     try {
       for (let e = d.readSync(); e; e = d.readSync()) {
         if (--left <= 0 || (left % 256 === 0 && Date.now() > end)) return true;
-        if (e.isDirectory()) {
+        const link = follow && e.isSymbolicLink() ? linkTarget(`${dir}/${e.name}`) : null;
+        if (link) {
+          if (been.has(link.path)) continue;
+          been.add(link.path);
+          if (link.folder && home && (link.path === home || aboveHome(link.path, home))) return true;
+        }
+        if (e.isDirectory() || link?.folder) {
           if (e.name !== 'node_modules' && e.name !== '.git' && !skipDirs.some((g) => matchesGlob(e.name, g))) queue.push(`${dir}/${e.name}`);
-        } else if (hit(dir, e.name)) return true;
+        } else if (hit(dir, e.name) || (link && (isSensitiveName(baseName(link.path)) || isTokenFile(link.path)))) return true;
       }
     } finally {
       d.closeSync();
     }
   }
   return false;
+}
+
+/** Where a link leads: { path, folder }, or null when it leads nowhere. */
+function linkTarget(p) {
+  try {
+    return { path: norm(realpathSync(p)), folder: statSync(p).isDirectory() };
+  } catch {
+    return null;
+  }
 }
 
 /** The values of plain variables in a command: `D=src; grep -r x $D`, `for d in src app; do ...`. Null for one that cannot be known. */
@@ -706,12 +745,14 @@ function searchesKeysFiles(prog, here, home, { been = [], vars = new Map() } = {
   let only = [];
   let skip = [];
   let skipDirs = [];
+  let follow = false;
   if (GREP_NAMES.has(name)) {
     const recursive =
       args.some((a) => a === '--recursive' || a === '--dereference-recursive' || a === '--directories=recurse') ||
       clusterHas(args, 'rR', 'efmABCdD') ||
       optionValues(args, ['--directories'], ['-d']).includes('recurse');
     if (!recursive) return false;
+    follow = args.includes('--dereference-recursive') || clusterHas(args, 'R', 'efmABCdD');
     skip = optionValues(args, ['--exclude'], []);
     only = optionValues(args, ['--include'], []);
     skipDirs = optionValues(args, ['--exclude-dir'], []);
@@ -721,12 +762,14 @@ function searchesKeysFiles(prog, here, home, { been = [], vars = new Map() } = {
       clusterHas(args, 'u.', 'egfmABCjtTMErd');
     const globs = optionValues(args, ['--glob', '--iglob'], ['-g']);
     if (!wide || args.includes('--files')) return false;
+    follow = args.includes('--follow') || clusterHas(args, 'L', 'egfmABCjtTMErd');
     skip = globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1));
     only = globs.filter((g) => !g.startsWith('!'));
     if (optionValues(args, ['--type'], ['-t']).length > 0) return false; // no file type covers .env
   } else if (name === 'ag') {
     const wide = args.some((a) => a === '--unrestricted' || a === '--hidden') || clusterHas(args, 'u', 'ABCGgmpQ');
     if (!wide) return false;
+    follow = args.includes('--follow') || clusterHas(args, 'f', 'ABCGgmpQ');
     skip = optionValues(args, ['--ignore'], []);
   } else {
     return name === 'git' && gitSub(args) === 'grep' && args.includes('--no-exclude-standard');
@@ -739,7 +782,7 @@ function searchesKeysFiles(prog, here, home, { been = [], vars = new Map() } = {
   });
   return named.some((f) => {
     const dir = resolveDir(f, here, home);
-    const look = (d) => keysBelow(d || '/', { only, skip, skipDirs }, home);
+    const look = (d) => keysBelow(d || '/', { only, skip, skipDirs, follow }, home);
     if (dir !== null) return existsSync(dir || '/') ? look(dir) : been.map((b) => resolveDir(f, b, home)).some((d) => d && look(d));
     if (skip.some(hidesEnvFiles)) return false;
     // A wildcard or a variable in the name, or the folder is unknown: be careful, unless only other files are opened.
@@ -775,7 +818,9 @@ function namesAreOpened(segments, k) {
 function findPrintsKeys(prog, segments, k, here, home) {
   const { args } = prog;
   const roots = [];
+  const follow = args.includes('-L') || args.includes('-follow');
   for (const a of args) {
+    if (/^-[HLP]$/.test(a)) continue;
     if (a.startsWith('-') || a === '!' || a === '(') break;
     roots.push(a);
   }
@@ -784,16 +829,17 @@ function findPrintsKeys(prog, segments, k, here, home) {
   const opens = (run && !onlyTouchesName(run) && !printsNoLines(run) && run.name !== 'echo') || namesAreOpened(segments, k);
   if (!opens) return false;
   const only = [];
+  const skip = []; // leaving out .env files does not leave out secrets.env or a login file
   for (let i = 0; i < args.length; i++) {
     if (args[i] !== '-name' && args[i] !== '-iname') continue;
     const not = args[i - 1] === '!' || args[i - 1] === '-not';
-    if (not && hidesEnvFiles(args[i + 1])) return false;
+    if (not && args[i + 1] !== undefined && !args.includes('-o') && !args.includes('-or')) skip.push(args[i + 1]);
     if (!not && args[i + 1] !== undefined) only.push(args[i + 1]);
   }
   // `find -name '*'` does match names that start with a dot.
   return (roots.length ? roots : ['.']).some((r) => {
     const dir = resolveDir(r, here, home);
-    return dir !== null && keysBelow(dir || '/', { only }, home);
+    return dir !== null && keysBelow(dir || '/', { only, skip, follow }, home);
   });
 }
 
@@ -803,6 +849,8 @@ const TIP = ' There is a keys file below the folder you search: add --exclude=\'
 const OPENERS = new Set(['open', 'code', 'cursor', 'xdg-open', 'subl', 'zed', 'idea', 'start', 'invoke-item']);
 const COPIERS = new Set(['cp', 'mv', 'copy', 'move', 'copy-item', 'move-item', 'install']);
 const TEXT_FLAGS = /^(-m|-am|-b|-t|-n|-d|--message|--body|--title|--notes|--description|--subject)$/;
+// The same flags mean something else in `git diff -b` or `git show -m`.
+const GIT_TEXT = new Set(['commit', 'tag', 'merge', 'stash', 'notes']);
 const TEXT_FIELD = /^(body|title|message|description|name|notes|text|labels?)(\[\])?=(?!@)/;
 const EXCLUDES = /^--(exclude|exclude-dir|ignore|ignore-pattern)$/;
 const ENV_FILE_FLAG = /^--env-file(-if-exists)?$/;
@@ -837,10 +885,11 @@ function riskyWords(segments, k, env, home, loud) {
   });
 
   if (['git', 'gh', 'glab'].includes(name)) {
+    const text = name !== 'git' || GIT_TEXT.has(gitSub(args));
     args.forEach((a, i) => {
       const flag = /^(--[a-z-]+)=/.exec(a);
       const before = args[i - 1] ?? '';
-      if (TEXT_FLAGS.test(before) || (flag && TEXT_FLAGS.test(flag[1])) || (/^(-f|-F|--field|--raw-field)$/.test(before) && TEXT_FIELD.test(a))) drop.add(at + 1 + i);
+      if ((text && (TEXT_FLAGS.test(before) || (flag && TEXT_FLAGS.test(flag[1])))) || (/^(-f|-F|--field|--raw-field)$/.test(before) && TEXT_FIELD.test(a))) drop.add(at + 1 + i);
       if (name === 'git' && /^:([!^]|\(exclude\))/.test(a)) drop.add(at + 1 + i);
     });
     if (name === 'gh' && args[0] === 'secret' && args[1] === 'set') dropArgs(own);
@@ -1008,8 +1057,14 @@ function bashDenies(command, env, cwd, depth = 0) {
   let seen = 0;
   const vars = plainVariables(segments);
   const been = here === null ? [] : [here]; // folders the shell was in before a `cd`
+  const outer = []; // a `cd` inside ( ) or $( ) ends with it. A `case` has loose ) signs, so there the last folder stays.
+  const scoped = !segments.some((s) => s.words.includes('case'));
   for (let k = 0; k < segments.length; k++) {
     const seg = segments[k];
+    if (scoped) {
+      for (let n = seg.closes; n > 0; n--) here = outer.pop();
+      for (let n = seg.opens; n > 0; n--) outer.push(here);
+    }
     const prog = programOf(seg.words);
     if (printsEnvironment(prog, seg.words) || echoesKey(segments, k, raw)) return true;
     const inner = depth < 4 ? innerCommands(prog) : [];
@@ -1380,16 +1435,16 @@ const out = (text) => process.stdout.write(`${text}\n`);
 /**
  * Before an allowed write into an app's .env file, make sure git ignores that file.
  * This runs before the person approves the write; if they refuse it, one harmless ignore rule is left behind.
- * Returns the names of files git already tracks: an ignore rule does not help those.
+ * Returns, for files git already tracks (an ignore rule does not help those), { name, command that takes it out }.
  * Loaded only when needed, so the guard itself still runs from built-ins alone. Never throws.
  */
 export async function keepEnvWritesOutOfGit(input) {
   const tracked = [];
   try {
     if (!mentionsSecretFile(JSON.stringify(input?.tool_input ?? {}))) return tracked;
-    const { envWriteTargets, ensureIgnored } = await import('./lib/env-write.mjs');
-    for (const file of envWriteTargets(input, splitCommand)) {
-      if (ensureIgnored(file).tracked) tracked.push(baseName(file));
+    const { envWriteTargets, ensureIgnored, untrackCommand } = await import('./lib/env-write.mjs');
+    for (const file of envWriteTargets(input, splitCommand, programOf)) {
+      if (ensureIgnored(file).tracked) tracked.push({ name: baseName(file), command: untrackCommand(file, input.cwd) });
     }
   } catch {
     // never block or break the call
@@ -1430,7 +1485,7 @@ async function main() {
       if (result.deny) out(denyOutput(result.reason));
       else {
         const tracked = await keepEnvWritesOutOfGit(input);
-        if (tracked.length > 0) out(JSON.stringify({ systemMessage: `${tracked.join(', ')} is already in git, so the key would go into the next commit. Take it out first: git rm --cached ${tracked.join(' ')}` }));
+        if (tracked.length > 0) out(JSON.stringify({ systemMessage: `${tracked.map((t) => t.name).join(', ')} is already in git, so the key would go into the next commit. Take it out first: ${tracked.map((t) => t.command).join('; ')}` }));
       }
       return;
     }

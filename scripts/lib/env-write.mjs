@@ -115,8 +115,18 @@ export function ensureIgnored(file) {
   return { repo: true, added: true, tracked };
 }
 
+/** The command that takes a tracked keys file out of git, with its path from `cwd`, ready to run. */
+export function untrackCommand(file, cwd = process.cwd()) {
+  const rel = norm(path.relative(cwd, file)) || path.basename(file);
+  return `git rm --cached ${/^[\w.@+][\w./@+-]*$|^\/[\w./@+-]+$/.test(rel) ? rel : `'${rel.replace(/'/g, "'\\''")}'`}`;
+}
+
+// Programs whose last word is the file they write.
+const COPIES = new Set(['cp', 'mv', 'install', 'copy', 'move', 'copy-item', 'move-item']);
+const plainProgram = (words) => ({ name: (words[0] ?? '').split('/').pop(), args: words.slice(1) });
+
 /** Words that a shell segment writes to with > or >>, plus `tee` targets. */
-function redirectTargets(words) {
+function redirectTargets(words, programOf) {
   const out = [];
   words.forEach((w, i) => {
     if (w === '>' && words[i + 1] !== '>' && words[i + 1] !== undefined && words[i + 1] !== '&') out.push(words[i + 1]);
@@ -126,16 +136,18 @@ function redirectTargets(words) {
     if (flag && WRITE_FLAGS.has(flag[1])) out.push(flag[2]);
     else if (WRITE_FLAGS.has(words[i - 1]) && i > 1) out.push(w);
   });
-  const name = (words.find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) ?? '').split('/').pop();
+  const { name, args } = programOf(words); // `sudo cp a .env.local` runs cp
   if (name === 'tee') {
-    for (const w of words.slice(1)) {
+    for (const w of args) {
       if (w === '>' || w === '<') break;
       if (!w.startsWith('-')) out.push(w);
     }
   }
   // `cp .env.example .env.local`, `mv x .env.local`, `touch .env.local`, `sed -i ... .env.local`, `vercel env pull .env.local`
-  const plain = words.slice(1).filter((w) => !w.startsWith('-'));
-  if (name === 'cp' || name === 'mv') out.push(...plain.slice(-1));
+  let end = args.findIndex((w) => w === '>' || w === '<');
+  if (end > 0 && /^[\d&]$/.test(args[end - 1])) end--; // 2> /dev/null
+  const plain = (end === -1 ? args : args.slice(0, end)).filter((w) => !w.startsWith('-') && !/^\/[a-z]$/i.test(w));
+  if (COPIES.has(name)) out.push(...plain.slice(-1));
   else if (name === 'touch' || (name === 'sed' && words.some((w) => /^(-[nErsuz]*i|--in-place)/.test(w)))) out.push(...plain);
   else if (words.some((w, i) => w === 'env' && words[i + 1] === 'pull')) out.push(...plain);
   return out;
@@ -143,9 +155,9 @@ function redirectTargets(words) {
 
 /**
  * The project keys files a planned tool call writes to, as absolute paths (for ensureIgnored).
- * `split` is the guard's shell splitter. Never throws.
+ * `split` is the guard's shell splitter, `programOf` its way past `sudo` and the like. Never throws.
  */
-export function envWriteTargets(input, split) {
+export function envWriteTargets(input, split, programOf = plainProgram) {
   try {
     const tool = input?.tool_name;
     const ti = input?.tool_input ?? {};
@@ -156,10 +168,13 @@ export function envWriteTargets(input, split) {
     else if (tool === 'Bash' && typeof ti.command === 'string' && split) {
       // `cd apps/web && echo A=1 >> .env.local` writes in apps/web.
       let from = cwd;
+      const outer = []; // a `cd` inside ( ) ends with it
       for (const seg of split(ti.command)) {
+        for (let n = seg.closes; n > 0; n--) from = outer.pop() ?? from;
+        for (let n = seg.opens; n > 0; n--) outer.push(from);
         const to = seg.words[0] === 'cd' || seg.words[0] === 'pushd' ? seg.words.slice(1).find((w) => !w.startsWith('-')) : undefined;
         if (to !== undefined) from = /[$`*?]/.test(to) ? from : abs(to, from);
-        else targets.push(...redirectTargets(seg.words).map((t) => abs(t, from)));
+        else targets.push(...redirectTargets(seg.words, programOf).map((t) => abs(t, from)));
       }
     } else if (typeof tool === 'string' && tool.startsWith('mcp__')) {
       // {targetPath: ".env.local", workspacePath: "/work/app"}: a relative target lives in the workspace.

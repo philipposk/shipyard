@@ -84,15 +84,22 @@ const ENDPOINT = {
 };
 
 /** Turn an HTTP status into a plain-English result. `inconclusive` = say nothing about the key. */
-export function interpretStatus(service, status) {
+export function interpretStatus(service, status, { limited = false } = {}) {
   if (status >= 200 && status < 300) return { ok: true, reason: `${service} accepted it` };
-  if (status === 403) return { ok: false, inconclusive: true, limited: true, reason: `${service} knows this key but does not let it do this check. That is normal for a key with limited permissions; no need to make a new one.` };
+  if (status === 403 && limited) return { ok: false, inconclusive: true, limited: true, reason: `${service} knows this key but does not let it do this check. That is normal for a key with limited permissions; no need to make a new one.` };
   if (status === 401) {
     return { ok: false, reason: `${service} did not accept this key. Make a new one and paste it into the keys file.` };
   }
+  if (status === 403) return { ok: false, reason: `${service} refused this key (HTTP 403). It may be expired or switched off: look at it in your ${service} account, or make a new one.` };
   if (status === 429) return { ok: false, inconclusive: true, reason: `${service} says too many requests. Try again in a minute.` };
   if (status >= 500) return { ok: false, inconclusive: true, reason: `${service} is having trouble right now. Try again later.` };
   return { ok: false, inconclusive: true, reason: `${service} answered in an unexpected way (HTTP ${status}).` };
+}
+
+/** Does a 403 say that the key is right and only lacks a permission (or that this country is not served)? Not when it says the key is dead. */
+function onlyLimited(value, answer) {
+  if (/expired|leaked|revoked|disabled|suspended|deactivated/i.test(answer)) return false;
+  return /^rk_(live|test)_/.test(value) || /permission|scope|restricted|insufficient|unsupported_country/i.test(answer);
 }
 
 // Deepgram wants "Token <key>"; the others take "Bearer <key>".
@@ -143,15 +150,15 @@ export async function liveCheck(name, value, fetchImpl = fetch, all = new Map())
       });
       const answer = JSON.stringify(await res.json().catch(() => '') ?? '');
       // ElevenLabs says 401 when the key is right but may not do this. Gemini says 400 when the key is wrong.
-      if (res.status === 401 && /missing_permissions/.test(answer)) return interpretStatus(service, 403);
+      if (res.status === 401 && /missing_permissions/.test(answer)) return interpretStatus(service, 403, { limited: true });
       if (res.status === 400 && /API_KEY_INVALID|API key not valid/i.test(answer)) return interpretStatus(service, 401);
-      return interpretStatus(service, res.status);
+      return interpretStatus(service, res.status, { limited: onlyLimited(value, answer) });
     }
     const { status, body } = await bearerGet(ENDPOINT[name], value, fetchImpl, AUTH_SCHEME[name]);
     if (name === 'RESEND_API_KEY' && status === 401 && body?.name === 'restricted_api_key') {
       return { ok: true, reason: 'Resend accepted it (it can send email but not list domains)', details: { domains: [] } };
     }
-    const result = interpretStatus(service, status);
+    const result = interpretStatus(service, status, { limited: onlyLimited(value, JSON.stringify(body ?? '')) });
     if (result.ok && name === 'RESEND_API_KEY') {
       const list = Array.isArray(body?.data) ? body.data : [];
       result.details = { domains: list.map((d) => ({ name: String(d?.name ?? ''), status: String(d?.status ?? '') })) };
@@ -178,6 +185,7 @@ export async function checkSecrets({ live = false, fetchImpl = fetch, save = tru
   const keys = [];
   const profile = live ? await loadProfile() : null;
   const changed = new Set();
+  const accepted = new Set();
   let orgs;
 
   for (const def of KNOWN_SECRETS) {
@@ -204,6 +212,7 @@ export async function checkSecrets({ live = false, fetchImpl = fetch, save = tru
         const newOk = entry.live.ok && !needsOrg;
         profile.accounts[acct].ok = newOk;
         changed.add(acct);
+        if (entry.live.ok) accepted.add(acct);
         if (entry.live.ok && acct === 'stripe' && entry.live.details?.mode) profile.accounts.stripe.mode = entry.live.details.mode;
         if (entry.live.ok && acct === 'resend' && !profile.accounts.resend.domain) {
           const d = entry.live.details?.domains?.find((x) => x.name);
@@ -222,7 +231,9 @@ export async function checkSecrets({ live = false, fetchImpl = fetch, save = tru
   if (changed.size > 0 && save) {
     await updateProfile((p) => {
       p.accounts ??= {};
-      for (const a of changed) p.accounts[a] = { ...p.accounts[a], ok: profile.accounts[a].ok, ...(a === 'stripe' ? { mode: profile.accounts.stripe.mode } : {}), ...(a === 'resend' && !p.accounts.resend?.domain ? { domain: profile.accounts.resend.domain } : {}) };
+      // Supabase counts only while an organization is chosen, and that may have changed meanwhile too.
+      const isOk = (a) => (a === 'supabase' ? accepted.has(a) && Boolean(p.accounts.supabase?.orgId) : profile.accounts[a].ok);
+      for (const a of changed) p.accounts[a] = { ...p.accounts[a], ok: isOk(a), ...(a === 'stripe' ? { mode: profile.accounts.stripe.mode } : {}), ...(a === 'resend' && !p.accounts.resend?.domain ? { domain: profile.accounts.resend.domain } : {}) };
     });
   }
 
