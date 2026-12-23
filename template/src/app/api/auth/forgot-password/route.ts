@@ -2,6 +2,8 @@ import { NextResponse, after } from "next/server";
 import { createSupabaseAdmin } from "@/lib/admin";
 import { sendEmail } from "@/lib/email";
 import { BRAND, SITE_URL } from "@/lib/constants";
+import { callerIp, sharedLimiter } from "@/lib/auth/limit";
+import { isSameOrigin } from "@/lib/same-origin.mjs";
 import { normalizeEmail } from "@/lib/validate.mjs";
 
 /**
@@ -16,18 +18,10 @@ import { normalizeEmail } from "@/lib/validate.mjs";
 const GENERIC_MESSAGE =
   "If an account exists for that email, we sent a link to reset your password. Check your spam folder too.";
 
-// Best-effort limits, kept in memory per server instance.
-const HOUR_MS = 60 * 60 * 1000;
-const EMAIL_COOLDOWN_MS = 60 * 1000;
-const EMAIL_MAX_PER_HOUR = 5;
-const IP_MAX_PER_HOUR = 20;
-const hits = new Map<string, number[]>();
-
-function recentHits(key: string, now: number): number[] {
-  const list = (hits.get(key) ?? []).filter((t) => now - t < HOUR_MS);
-  hits.set(key, list);
-  return list;
-}
+// Per caller, the limit shows. Per email it does not: over it, the email is quietly not sent and the answer stays the
+// same, so nobody can stop (or notice) someone else's reset by typing their address.
+const perIp = sharedLimiter("forgot-ip", { max: 20, windowSec: 60 * 60 });
+const perEmail = sharedLimiter("forgot-email", { max: 5, windowSec: 60 * 60 });
 
 function escapeHtml(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -64,6 +58,9 @@ async function sendRecoveryLink(email: string) {
 }
 
 export async function POST(request: Request) {
+  if (!isSameOrigin(request.headers, request.url, SITE_URL)) {
+    return NextResponse.json({ error: "Ask for a reset link on this site's own page." }, { status: 403 });
+  }
   const body = await request.json().catch(() => null);
   const email = normalizeEmail(body?.email);
   if (!email) return NextResponse.json({ error: "Enter a valid email." }, { status: 400 });
@@ -75,26 +72,16 @@ export async function POST(request: Request) {
     );
   }
 
-  // Limits key on the submitted email and the caller's IP, never on whether an account exists.
-  const now = Date.now();
-  if (hits.size > 10_000) hits.clear();
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  const ipHits = recentHits(`ip:${ip}`, now);
-  const emailHits = recentHits(`email:${email}`, now);
-  const lastForEmail = emailHits[emailHits.length - 1];
-  if (
-    ipHits.length >= IP_MAX_PER_HOUR ||
-    emailHits.length >= EMAIL_MAX_PER_HOUR ||
-    (lastForEmail !== undefined && now - lastForEmail < EMAIL_COOLDOWN_MS)
-  ) {
+  const wait = await perIp.take(callerIp(request.headers));
+  if (wait > 0) {
     return NextResponse.json(
-      { error: "Too many reset requests. Wait a minute and try again." },
-      { status: 429, headers: { "Retry-After": "60" } }
+      { error: "Too many reset requests. Wait a while and try again." },
+      { status: 429, headers: { "Retry-After": String(wait) } }
     );
   }
-  ipHits.push(now);
-  emailHits.push(now);
 
-  after(() => sendRecoveryLink(email));
+  after(async () => {
+    if ((await perEmail.take(email)) === 0) await sendRecoveryLink(email);
+  });
   return NextResponse.json({ ok: true, message: GENERIC_MESSAGE });
 }

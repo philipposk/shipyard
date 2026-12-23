@@ -26,6 +26,8 @@ export default function SignInPage() {
       ? AUTH_TIMEOUT_MESSAGE
       : searchParams.get("error") === "link_expired"
       ? "That reset link is invalid or has expired. Request a new one."
+      : searchParams.get("error") === "choose_password"
+        ? "Your email is confirmed. Ask for a link below to choose your password."
       : searchParams.get("error") === "confirm_failed"
         ? "That confirmation link did not work. It may have expired or been opened on another device. Sign in, and ask for a new link if asked."
         : searchParams.get("error") === "auth"
@@ -43,6 +45,8 @@ export default function SignInPage() {
   // the ref ignores a second submit before React re-renders; the button stays pending (spinner, "Signing in…")
   // while the browser navigates away; it is released on error and when the page returns from the back/forward cache.
   const submitting = useRef(false);
+  // Verified sign-up asks for the password after the emailed link, not here.
+  const asksPassword = mode === "signin" || (mode === "signup" && SIGNUP_MODE !== "verified");
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => {
       if (e.persisted) { submitting.current = false; setLoading(false); }
@@ -103,7 +107,7 @@ export default function SignInPage() {
         const reg = await fetch("/api/auth/signup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify(asksPassword ? { email, password } : { email }),
         });
         const regData = await reg.json().catch(() => ({}));
         if (!reg.ok) {
@@ -161,7 +165,7 @@ export default function SignInPage() {
         <div className="space-y-4 mt-6">
           <h2 className="text-lg m-0 text-center">Check your email</h2>
           <p className="text-sm text-center">
-            We sent a link to <strong>{email}</strong>. Open it to finish creating your account. Check your spam folder too.
+            We sent an email to <strong>{email}</strong>. Open the link in it to confirm your address and choose a password. Check your spam folder too.
           </p>
           <button type="button" className="btn btn-secondary w-full" onClick={() => void resendConfirmation()} disabled={resending}>
             {resending ? "Please wait…" : "Send the link again"}
@@ -195,7 +199,7 @@ export default function SignInPage() {
               className="input"
             />
           </div>
-          {mode !== "forgot" && (
+          {asksPassword && (
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="password" className="field-label">Password</label>
@@ -216,7 +220,7 @@ export default function SignInPage() {
             </div>
           )}
           {mode === "signup" && SIGNUP_MODE === "verified" && (
-            <p className="text-sm muted m-0">We will email you a link to confirm your address.</p>
+            <p className="text-sm muted m-0">We will email you a link to confirm your address. Then you choose a password.</p>
           )}
           {error && <p className="form-error" role="alert">{error}</p>}
           {offerResend && mode === "signin" && (

@@ -2,6 +2,8 @@
 // people use it for real: legal pages, own domain, real emails, payments set up in Stripe, deletion, store apps.
 // Every item ends as ok / warn / fail / skip with a plain next step. Nothing here crashes on a missing service: a
 // service that is not set up is a failure with the command that fixes it.
+import { countUnproven } from './unproven-accounts.mjs';
+import * as supabaseApi from '../lib/supabase-api.mjs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import * as realVercel from '../lib/vercel.mjs';
@@ -199,9 +201,17 @@ export async function launchCheck(opts, deps = {}) {
       : R('warn', `${www} still opens as a second copy of the site${r.status ? ` (it answered ${r.status})` : ''}.`, wwwRedirectSteps(www, host));
   });
   await add('signup-mode', 'Sign-ups need a confirmed email', async () => {
-    return config.launch?.signupMode === 'verified'
-      ? R('ok', 'New accounts must confirm their email.')
-      : R(need, 'Anyone can sign up with any email address without confirming it.', 'Run launch-email.mjs with --switch-to-verified, then deploy.');
+    if (config.launch?.signupMode !== 'verified') return R(need, 'Anyone can sign up with any email address without confirming it.', 'Run launch-email.mjs with --switch-to-verified, then deploy.');
+    const token = secrets.get('SUPABASE_ACCESS_TOKEN');
+    if (!token || !config.supabaseRef || config.shared) return R('ok', 'New accounts must confirm their email.');
+    try {
+      const auth = { token, fetch: deps.supabase?.fetch ?? deps.fetch, sleep: deps.sleep };
+      const left = await countUnproven((sql) => supabaseApi.runSql(auth, config.supabaseRef, sql));
+      if (left > 0) return R('fail', `${left} account${left === 1 ? '' : 's'} from before the switch never proved the email address, and the password still works.`, 'Run launch-email.mjs with --switch-to-verified once more. It asks those people to choose a new password; their data stays.');
+      return R('ok', 'New accounts must confirm their email, and no unproven account is left.');
+    } catch {
+      return R('warn', 'New accounts must confirm their email. The accounts from before the switch could not be checked.', 'Check your internet connection and run this again.');
+    }
   });
   await add('email-domain', 'Real emails work (sending domain verified)', async () => {
     const sending = config.launch?.email?.sendingDomain;

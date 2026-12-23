@@ -85,13 +85,14 @@ test("isAuthTimeout recognises the sign-in message and an abort", () => {
 test("the app wires the timeouts into the clients, the proxy, the health route and the sign-in page", () => {
   assert.match(read("src/lib/supabase/client.ts"), /authTimeoutFetch\(\)/);
   assert.match(read("src/lib/supabase/server.ts"), /authRequestFetch\(\)/);
-  assert.match(read("src/lib/admin.ts"), /authRequestFetch\(\)/);
+  assert.match(read("src/lib/admin.ts"), /serverWorkFetch\(\)/);
   const proxy = read("src/proxy.ts");
   assert.match(proxy, /gateFetch\(\)/);
   assert.match(proxy, /AUTH_DEADLINE_MS/);
   assert.match(proxy, /matchesPrefix\(pathname, "\/api\/health"\)/);
   const health = read("src/app/api/health/route.ts");
-  assert.match(health, /head:\s*true/);
+  assert.match(health, /\.limit\(1\)/);
+  assert.doesNotMatch(health.replace(/\/\/.*/g, ""), /head:\s*true/);
   assert.match(health, /status:\s*503/);
   assert.match(health, /AbortSignal\.timeout/);
   assert.match(read("src/app/sign-in/page.tsx"), /AUTH_TIMEOUT_MESSAGE/);

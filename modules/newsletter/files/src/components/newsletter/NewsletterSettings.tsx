@@ -11,9 +11,11 @@ export async function NewsletterSettings() {
   if (!user) return null;
   const supabase = await createSupabaseServer();
   const { data } = await supabase.from("newsletter_subscribers").select("status").eq("user_id", user.id).maybeSingle();
+  // How the person signs in decides whether their address is proven; only Supabase itself can say.
+  const { data: login } = await supabase.auth.getUser();
   const admin = await getIsAdmin();
   const subscribed = data?.status === "subscribed";
-  const canSubscribe = emailIsProven({ signupMode: SIGNUP_MODE, identities: user.identities });
+  const canSubscribe = emailIsProven({ signupMode: SIGNUP_MODE, identities: login.user?.identities });
 
   return (
     <section className="card card-pad space-y-4" aria-labelledby="newsletter-heading">

@@ -25,9 +25,10 @@ export async function GET() {
     return fail("unconfigured", Date.now() - started);
   }
   try {
+    // A normal read, not a `head` one: a head answer has no body, and a missing table then looks like "no rows".
     const query = admin
       .from("profiles")
-      .select("id", { head: true })
+      .select("id")
       .limit(1)
       .abortSignal(AbortSignal.timeout(DB_TIMEOUT_MS));
     const raced = await Promise.race([
@@ -36,7 +37,7 @@ export async function GET() {
     ]);
     const ms = Date.now() - started;
     if (raced.kind === "timeout") return fail("timeout", ms);
-    if (raced.result.error) return fail("error", ms);
+    if (raced.result.error || !Array.isArray(raced.result.data)) return fail("error", ms);
     return NextResponse.json({ ok: true, ms, ...WHO }, { headers: NO_STORE });
   } catch {
     return fail("timeout", Date.now() - started);

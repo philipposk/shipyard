@@ -20,14 +20,15 @@ Why: the free `name.vercel.app` address works, but a real address looks trustwor
 ## 3. Switch to verified sign-ups
 
 1. Run `launch-email.mjs <appDir> --switch-to-verified`. It turns on Supabase's email confirmation and sets `NEXT_PUBLIC_SIGNUP_MODE=verified` in Vercel. This value is baked in at build time, so redeploy after. If the app has the email list, it also sets a cut-off: people who ticked the box while sign-ups were unconfirmed never proved the address was theirs, so they are left out of newsletters until they tick again in Settings. Tell the student.
+   It also resets every account made before the switch: nobody proved those addresses, so the password and the sessions go, the data stays, and the person comes back with "Forgot password?". The owner's account is left alone. Tell the student how many there were. After the redeploy, run it once more for accounts made in between.
 2. Supabase's "Confirm signup" email should link to `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email` so the link works on any device. `launch-email.mjs` sets this; check its output says so.
-3. Send yourself a test: sign up with a second email address, check the email arrives (also look in spam), click the link, land signed in. Sign-in without confirming should say "email not confirmed" with a resend button.
+3. Send yourself a test: sign up with a second email address, check the email arrives (also look in spam), click the link, press the button, choose a password, land signed in. The sign-up form asks only for the email in this mode.
 4. Open `/admin/health`: sign-up mode and Resend domain should be green.
 
 ## What changes for users
 
-- New people get a confirmation email and must click it before the first sign-in.
-- The email address they type is now proven to be theirs. Google sign-in becomes safe to switch on.
+- New people type their email, open the link we send and then choose a password.
+- The address is proven before a password exists, and older accounts were reset. Google sign-in becomes safe to switch on once `launch-check.mjs` says no unproven account is left.
 - Password-reset emails reach everyone, not just the owner.
 - Emails come from `noreply@send.<domain>`. If they land in spam, tell the student to wait a day, mark one "not spam", and check the SPF/DKIM lines are verified.
 

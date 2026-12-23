@@ -174,7 +174,7 @@ test('lint: triggers on auth.users are only fine inside the markers', () => {
   const trigger = 'create trigger t after insert on auth.users for each row execute function public.h();';
   const wrapped = `create function public.h() returns trigger language plpgsql as $$ begin return new; end $$;\n${START}\n${trigger}\n${END}\n`;
   assert.deepEqual(lintSql(wrapped, { allowAuthTrigger: true }), []);
-  assert.ok(lintSql(wrapped, { allowAuthTrigger: false }).some((p) => /may not create any trigger/.test(p)));
+  assert.ok(lintSql(wrapped, { allowAuthTrigger: false }).some((p) => /may not create a trigger on auth\.users/.test(p)));
   assert.ok(lintSql(trigger, { allowAuthTrigger: true }).some((p) => /outside the auth-trigger markers/.test(p)));
   assert.ok(lintSql('drop trigger if exists t on auth.users;').some((p) => /outside the auth-trigger markers/.test(p)));
   assert.ok(lintSql(`${END}\n${START}\n`).some((p) => /markers are not a start\/end pair/.test(p)));

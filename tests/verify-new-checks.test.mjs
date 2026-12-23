@@ -145,7 +145,7 @@ test('private pages and API routes on the public list are found', () => {
 test('a matcher that leaves out the API is found; the one in the template is fine', async () => {
   const src = await readFile(path.join(TEMPLATE, 'src/proxy.ts'), 'utf8');
   assert.deepEqual(matcherGaps(src), []);
-  assert.deepEqual(matcherGaps(src.replace('/((?!_next/static', '/((?!api|_next/static')), ['/api/profile', '/api/any-route']);
+  assert.deepEqual(matcherGaps(src.replace('"/api/:path*",', '').replace('/((?!_next/static', '/((?!api|_next/static')), ['/api/profile', '/api/any-route']);
   assert.deepEqual(matcherGaps('export const config = { matcher: ["/dashboard/:path*"] };'), []);
 });
 

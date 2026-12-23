@@ -35,6 +35,7 @@ export async function makeAppFromTemplate(dir, { slug = 'fake-planner', name = A
     'supabase/migrations/0001_profiles.sql',
     'supabase/migrations/0002_items.sql',
     'supabase/migrations/0003_email_lookup.sql',
+    'supabase/migrations/0004_limits.sql',
     'scripts/secret-scan.mjs',
     'scripts/design-check.mjs',
     '.gitignore',
@@ -92,7 +93,7 @@ export async function startFake(opts = {}) {
     return { kind: 'anon' };
   };
   // subs = a table only the server may write to (like the payments tables): people can read their own row and nothing else.
-  const tableDef = { items: { owner: 'user_id', rows: () => state.items }, profiles: { owner: 'id', rows: () => state.profiles }, subs: { owner: 'user_id', rows: () => state.subs, serverOnly: true } };
+  const tableDef = { items: { owner: 'user_id', rows: () => state.items }, profiles: { owner: 'id', rows: () => state.profiles }, subs: { owner: 'user_id', rows: () => state.subs, serverOnly: true }, rate_limits: { owner: 'key', rows: () => [], serverOnly: true } };
   const matches = (row, params) => [...params.entries()].every(([k, v]) => {
     if (['select', 'limit', 'order'].includes(k)) return true;
     const m = /^eq\.(.*)$/.exec(v);
@@ -143,7 +144,7 @@ export async function startFake(opts = {}) {
     // ----- Supabase database API -----
     if (p === '/rest/v1/') {
       if (opts.noTableList) return send(res, 401, { message: 'no' });
-      const listed = opts.tables ?? ['items', 'profiles'];
+      const listed = opts.tables ?? ['items', 'profiles', 'rate_limits'];
       return send(res, 200, { definitions: Object.fromEntries([...listed, ...(opts.extraTables ?? [])].map((t) => [t, {}])) });
     }
     const rest = /^\/rest\/v1\/([a-z_]+)$/.exec(p);

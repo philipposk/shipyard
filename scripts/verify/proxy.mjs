@@ -207,7 +207,10 @@ export async function check(ctx) {
     problems.push('src/app/api/health/route.ts is missing');
   } else {
     const health = stripComments(await readFile(healthPath, 'utf8'));
-    if (!/head:\s*true/.test(health) || !/AbortSignal\.timeout/.test(health) || !/status:\s*503/.test(health)) {
+    if (/head:\s*true/.test(health)) {
+      problems.push('/api/health asks the database with head: true, and that says ok even when the table is missing. Use .select("id").limit(1) without head');
+    }
+    if (!/\.limit\(\s*1\s*\)|head:\s*true/.test(health) || !/AbortSignal\.timeout/.test(health) || !/status:\s*503/.test(health)) {
       problems.push('/api/health must read one row with a 5 second limit and answer 503 when that fails. Answering 200 without asking the database hides an outage');
     }
   }

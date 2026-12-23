@@ -1,6 +1,6 @@
 -- 0002_items.sql
 -- Example table: a personal list. Every row belongs to one person, and only that person can see or change it.
--- Copy this pattern for each new table: user_id column, RLS on, one policy per action, an index on user_id,
+-- Copy this pattern for each new table: user_id column, RLS on, one policy per action, an index on user_id, a length limit on every text column (see 0004_limits.sql),
 -- explicit grants (service_role, and authenticated only for what signed-in people may do; nothing for anon),
 -- and an entry in supabase/isolation.json so `verify` tests it.
 -- Safe to run more than once.
@@ -30,7 +30,7 @@ drop policy if exists "items delete own" on public.items;
 create policy "items delete own" on public.items
   for delete to authenticated using (user_id = (select auth.uid()));
 
-revoke all on public.items from anon;
+revoke all on public.items from anon, authenticated;
 grant select, insert, update, delete on public.items to authenticated;
 grant all on public.items to service_role;
 

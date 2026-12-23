@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import { AppShell } from "@/components/AppShell";
-import { getSessionUser } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { ItemsClient } from "./items-client";
 
 export const metadata: Metadata = { title: "Items" };
 
 export default async function ItemsPage() {
-  const user = await getSessionUser();
+  const user = await requireUser("/items");
   return (
-    <AppShell signedIn userLabel={user?.email ?? undefined}>
+    <AppShell signedIn userLabel={user.email ?? undefined}>
       <ItemsClient />
     </AppShell>
   );

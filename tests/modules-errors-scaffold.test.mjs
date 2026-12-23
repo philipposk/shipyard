@@ -52,7 +52,7 @@ test("errors alone: files, database file, public routes, admin menu, Health page
   const env = JSON.parse(await read(".shipyard-app.json")).env;
   assert.ok(env.includes("CRON_SECRET") && env.includes("ERROR_ALERT_HOURS"));
   const migrations = (await readdir(path.join(appDir, "supabase", "migrations"))).sort();
-  assert.equal(migrations.at(-1), "0004_error_log.sql");
+  assert.equal(migrations.at(-1), "0005_error_log.sql");
   assert.match(await read("supabase/isolation.json"), /"table": "error_log", "ownerColumn": "user_id"/);
 
   const proxy = await read("src/proxy.ts");
@@ -102,7 +102,7 @@ test("errors together with billing and newsletter, in both orders", async () => 
     const read = readIn(appDir);
     assert.deepEqual(JSON.parse(await read(".shipyard-app.json")).modules, order);
     const migrations = (await readdir(path.join(appDir, "supabase", "migrations"))).sort();
-    assert.deepEqual(migrations.slice(-4), order.flatMap((n) => ({ errors: ["error_log"], billing: ["billing", "billing_modes"] })[n] ?? [n]).map((n, i) => `${String(4 + i).padStart(4, "0")}_${n}.sql`));
+    assert.deepEqual(migrations.slice(-4), order.flatMap((n) => ({ errors: ["error_log"], billing: ["billing", "billing_modes"] })[n] ?? [n]).map((n, i) => `${String(5 + i).padStart(4, "0")}_${n}.sql`));
     const checks = await read("src/lib/health/checks.ts");
     for (const name of ["errorsHealthChecks", "billingHealthChecks", "newsletterHealthChecks"]) assert.ok(checks.includes(`...${name}`), name);
     const iso = JSON.parse(await read("supabase/isolation.json")).map((e) => e.table);

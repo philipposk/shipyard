@@ -187,7 +187,7 @@ export function createTemplateChecks({ env, fetch: doFetch, siteUrl, signupMode,
           return { status: "skip", detail: "The app could not reach its own public address to check." };
         }
         const missing = SECURITY_HEADERS.filter((h) => !res.headers.get(h));
-        if (missing.length === 0) return { status: "ok", detail: "The protective headers are on every page." };
+        if (missing.length === 0) return { status: "ok", detail: "The basic protective headers are on every page. They do not limit which scripts may run." };
         return { status: "warn", detail: `These protective headers are missing: ${missing.join(", ")}.`, fix: "They are set in next.config.ts. Restore them, or check that nothing in front of the app strips them." };
       },
     },

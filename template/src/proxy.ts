@@ -57,7 +57,12 @@ function isPublic(pathname: string): boolean {
   return pathname === "/" || PUBLIC_PREFIXES.some((p) => matchesPrefix(pathname, p));
 }
 
-function createProxySupabase(req: NextRequest, res: NextResponse) {
+/** The answer being built. `setAll` replaces it, so read `out.res` at the end, never keep an old copy. */
+interface Out {
+  res: NextResponse;
+}
+
+function createProxySupabase(req: NextRequest, out: Out) {
   return createServerClient(SUPABASE_URL!, SUPABASE_ANON_KEY!, {
     cookieOptions: authCookieOptions,
     db: { schema: SUPABASE_SCHEMA },
@@ -66,12 +71,27 @@ function createProxySupabase(req: NextRequest, res: NextResponse) {
       getAll() {
         return req.cookies.getAll();
       },
-      setAll(cookiesToSet) {
+      setAll(cookiesToSet, headers) {
         cookiesToSet.forEach(({ name, value }) => req.cookies.set(name, value));
-        cookiesToSet.forEach(({ name, value, options }) => res.cookies.set(name, value, options));
+        // A new answer, so that the page being rendered sees the refreshed login too.
+        const fresh = withLogin(out.res, NextResponse.next({ request: req }));
+        cookiesToSet.forEach(({ name, value, options }) => fresh.cookies.set(name, value, options));
+        // "Do not store this": an answer that carries a login must never end up in a shared cache.
+        Object.entries(headers ?? {}).forEach(([name, value]) => fresh.headers.set(name, value));
+        out.res = fresh;
       },
     },
   });
+}
+
+/** Copies the refreshed login cookies, and the headers that keep them out of caches, onto another answer. */
+function withLogin(from: NextResponse, to: NextResponse): NextResponse {
+  from.cookies.getAll().forEach((c) => to.cookies.set(c));
+  for (const name of ["cache-control", "expires", "pragma"]) {
+    const value = from.headers.get(name);
+    if (value) to.headers.set(name, value);
+  }
+  return to;
 }
 
 // true = finished, false = not finished, null = the database did not answer in time.
@@ -111,14 +131,14 @@ export async function proxy(req: NextRequest) {
     return new NextResponse("Service temporarily unavailable", { status: 503 });
   }
 
-  const res = NextResponse.next({ request: req });
+  const out: Out = { res: NextResponse.next({ request: req }) };
   let user: { id: string } | null = null;
   let databaseUnreachable = false;
 
   // No login cookie means signed out. Do not call Supabase: every anonymous page view would
   // spend the shared database's IO budget, and a stuck database would freeze the public pages.
   if (hasAuthCookie(req.cookies.getAll())) {
-    const supabase = createProxySupabase(req, res);
+    const supabase = createProxySupabase(req, out);
     try {
       const raced = await withDeadline(supabase.auth.getUser(), AUTH_DEADLINE_MS);
       if (raced.timedOut) databaseUnreachable = true;
@@ -128,76 +148,68 @@ export async function proxy(req: NextRequest) {
       databaseUnreachable = true;
     }
 
-    if (!databaseUnreachable && user && pathname === "/sign-in") {
+    if (!databaseUnreachable && user && pathname === "/sign-in" && req.nextUrl.searchParams.get("error") !== "unavailable") {
       const onboarded = await isOnboarded(supabase, user.id);
       if (onboarded === null) databaseUnreachable = true;
       else {
-        const url = req.nextUrl.clone();
-        url.pathname = onboarded ? safeNext(req.nextUrl.searchParams.get("next"), "/") : "/profile/edit";
-        url.search = "";
-        const redirect = NextResponse.redirect(url);
-        res.cookies.getAll().forEach((c) => redirect.cookies.set(c));
-        return redirect;
+        const dest = onboarded ? safeNext(req.nextUrl.searchParams.get("next"), "/") : "/profile/edit";
+        return withLogin(out.res, NextResponse.redirect(new URL(dest, req.nextUrl.origin)));
       }
     }
 
     if (databaseUnreachable) {
       const down = databaseDown(req);
       if (down) return down;
-      return res;
+      return out.res;
     }
   }
 
-  if (PUBLIC_PREFIXES.some((p) => matchesPrefix(pathname, p))) return res;
+  if (PUBLIC_PREFIXES.some((p) => matchesPrefix(pathname, p))) return out.res;
 
   // The home page is public: a landing page for visitors, a dashboard for members.
-  if (pathname === "/" && !user) return res;
+  if (pathname === "/" && !user) return out.res;
 
   if (!user) {
     // Never redirect an API call to the sign-in page: fetch follows the redirect, gets the page with status 200,
     // and the app thinks the call worked. Shipyard verify checks this answer on the live app.
     if (pathname.startsWith("/api/")) {
       const hasBearer = req.headers.get("authorization")?.toLowerCase().startsWith("bearer ");
-      if (hasBearer && BEARER_API_PREFIXES.some((p) => matchesPrefix(pathname, p))) return res;
+      if (hasBearer && BEARER_API_PREFIXES.some((p) => matchesPrefix(pathname, p))) return out.res;
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     const url = req.nextUrl.clone();
     url.pathname = "/sign-in";
     url.search = "";
-    url.searchParams.set("next", pathname);
+    url.searchParams.set("next", pathname + req.nextUrl.search);
     return NextResponse.redirect(url);
   }
 
-  if (ONBOARDING_ALLOWED.some((p) => matchesPrefix(pathname, p))) return res;
+  if (ONBOARDING_ALLOWED.some((p) => matchesPrefix(pathname, p))) return out.res;
 
   const secret = onboardedCookieSecret();
-  if (await verifyOnboarded(req.cookies.get(ONBOARDED_COOKIE)?.value, user.id, secret)) return res;
+  if (await verifyOnboarded(req.cookies.get(ONBOARDED_COOKIE)?.value, user.id, secret)) return out.res;
 
-  const supabase = createProxySupabase(req, res);
+  const supabase = createProxySupabase(req, out);
   const onboarded = await isOnboarded(supabase, user.id);
   if (onboarded === null) {
     const down = databaseDown(req);
     if (down) return down;
-    return res;
+    return out.res;
   }
   if (!onboarded) {
     // API routes enforce onboarding too: otherwise a script (or the browser console) skips the setup page.
     if (pathname.startsWith("/api/")) {
-      const denied = NextResponse.json({ error: "onboarding_required" }, { status: 403 });
-      res.cookies.getAll().forEach((c) => denied.cookies.set(c));
-      return denied;
+      return withLogin(out.res, NextResponse.json({ error: "onboarding_required" }, { status: 403 }));
     }
     const url = req.nextUrl.clone();
     url.pathname = "/profile/edit";
     url.search = "";
-    const redirect = NextResponse.redirect(url);
-    res.cookies.getAll().forEach((c) => redirect.cookies.set(c));
-    return redirect;
+    return withLogin(out.res, NextResponse.redirect(url));
   }
 
   const signed = await signOnboarded(user.id, secret);
   if (signed) {
-    res.cookies.set(ONBOARDED_COOKIE, signed, {
+    out.res.cookies.set(ONBOARDED_COOKIE, signed, {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
@@ -206,7 +218,7 @@ export async function proxy(req: NextRequest) {
     });
   }
 
-  return res;
+  return out.res;
 }
 
 // The database did not answer. Private pages go to the sign-in page, which says so. Public pages still render.
@@ -222,7 +234,7 @@ function databaseDown(req: NextRequest): NextResponse | null {
     url.pathname = "/sign-in";
     url.search = "";
     url.searchParams.set("error", "unavailable");
-    if (pathname !== "/sign-in") url.searchParams.set("next", pathname);
+    if (pathname !== "/sign-in") url.searchParams.set("next", pathname + req.nextUrl.search);
     return NextResponse.redirect(url);
   }
   return null;
@@ -230,6 +242,8 @@ function databaseDown(req: NextRequest): NextResponse | null {
 
 export const config = {
   matcher: [
+    // Every route under /api, whatever its address ends in: /api/reports/q3.png is a route, not a picture.
+    "/api/:path*",
     // Skip static files (images, icons, manifest, robots, sitemap, llms.txt) and the service worker.
     "/((?!_next/static|_next/image|favicon.ico|sw.js|.*\\.(?:png|jpg|jpeg|gif|svg|ico|webp|webmanifest|txt|xml)$).*)",
   ],

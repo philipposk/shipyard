@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { findProblems, relations } from "./schema-rules-lib.mjs";
+import { deletionGaps, findProblems, relations } from "./schema-rules-lib.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const migrationsDir = path.join(root, "supabase", "migrations");
@@ -38,6 +38,12 @@ test("isolation.json entries have a real column name, or say why their rows belo
     if (entry.noOwner) assert.ok(entry.noOwner.length >= 10, `${entry.table}: "noOwner" needs a reason in plain words`);
     else assert.match(entry.ownerColumn, /^[a-z_][a-z0-9_]*$/);
   }
+});
+
+test('"delete my account" knows every table and bucket with personal data', () => {
+  const preDelete = readFileSync(path.join(root, "src", "lib", "account", "pre-delete.ts"), "utf8");
+  const gaps = deletionGaps(allSql, isolation, preDelete);
+  assert.deepEqual(gaps, [], `\n- ${gaps.join("\n- ")}\n`);
 });
 
 // One check for every rule: RLS on every table (with or without "public." or quotes), every table and view listed

@@ -15,6 +15,9 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 - Stripe setup refuses a publishable key that is not one before sending anything, and makes the new webhook before it deletes the old one.
 - Legal pages know 13 more services (AI models, voices, web search), say which keys they do not recognise, keep your earlier answers, and include a withdrawal form.
 - Domains: `www` is added as a redirect, a domain used by another project or showing another app is never switched over, and `.co.uk` style addresses get the right DNS lines.
+- New apps, sign-up: with checked emails on, people choose their password after opening the emailed link, so whoever typed the address first never holds a password to it. Switching to checked emails also resets the accounts made before (their data stays). A slow answer no longer leaves an address that can neither sign up nor sign in.
+- New apps, data: length limits in the database, a request limit that every server shares, deletion of uploaded files with the account, and tests that catch a table or bucket account deletion would miss. Shared data and triggers on the app's own tables now pass the tests.
+- New apps: `/api/health` notices a missing table, private pages check the login themselves, and links with a query survive signing in.
 - Backups can be restored: new `scripts/backup-restore.mjs` loads one into an empty project, accounts included, and shows the numbers first with `--dry-run`. Backups now hold the sign-in list (`--no-auth` leaves it out) and keep large numbers exact.
 - Automatic checks: a health check that stopped running or was switched off is reported, and updates wait 7 days (14 for big ones). An update that adds an install script waits for you.
 - `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.

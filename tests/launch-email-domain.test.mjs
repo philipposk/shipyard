@@ -38,6 +38,7 @@ function fakeSupabase() {
   const fetch = async (url, init = {}) => {
     const method = init.method ?? 'GET';
     calls.push(`${method} ${url}`);
+    if (String(url).endsWith('/database/query')) { state.sql = [...(state.sql ?? []), JSON.parse(init.body).query]; return new Response(JSON.stringify([{ n: state.unproven ?? 0 }]), { status: 201 }); }
     if (method === 'PATCH') { const body = JSON.parse(init.body); state.patches.push(body); Object.assign(state.config, body); }
     return { ok: true, status: 200, text: async () => JSON.stringify(state.config), headers: new Map() };
   };
@@ -189,6 +190,16 @@ test('launch-email --switch-to-verified: with the email list, earlier ticks stop
   const cuts = vercel.set.filter((e) => e.name === 'NEWSLETTER_CONSENT_NOT_BEFORE');
   assert.equal(cuts.at(-1).value, cut.value);
   assert.equal(second.signupMode, 'verified');
+});
+
+test('launch-email --switch-to-verified: accounts nobody proved lose their password, and the student is told', async (t) => {
+  const { app, supabase, deps } = await emailSetup(t, { modules: [] });
+  supabase.state.unproven = 3;
+  const r = await launchEmail({ appDir: app.dir, switchToVerified: true }, deps());
+  assert.equal(r.accountsReset, 3);
+  assert.equal(supabase.state.sql.length, 1);
+  assert.match(r.warnings.join(), /3 accounts were made before emails were checked.*Forgot password/);
+  assert.match(r.next, /run this once more/);
 });
 
 test('launch-email --switch-to-verified: an app without the email list gets no cut-off', async (t) => {
