@@ -26,8 +26,12 @@ test('a merge to main that bumps the version releases itself (tag + GitHub relea
   const yml = readFileSync(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
   assert.match(yml, /push:\s*\n\s*branches: \[main\]/);
   assert.match(yml, /gh release create "\$TAG" --target "\$GITHUB_SHA"/);
-  assert.match(yml, /node --test tests\/\*\.test\.mjs/);
-  assert.match(yml, /node --test template\/tests\/\*\.test\.mjs/);
+  // The release runs the same test workflow as a pull request, and nothing is tagged before it passed.
+  assert.match(yml, /tests:[\s\S]*?uses: \.\/\.github\/workflows\/test\.yml/);
+  assert.match(yml, /needs: \[[^\]]*tests[^\]]*\]/);
   const tests = readFileSync(path.join(ROOT, '.github', 'workflows', 'test.yml'), 'utf8');
   assert.match(tests, /push:\s*\n\s*branches: \[main\]/);
+  assert.match(tests, /workflow_call:/);
+  assert.match(tests, /node --test tests\/\*\.test\.mjs/);
+  assert.match(tests, /node --test template\/tests\/\*\.test\.mjs/);
 });

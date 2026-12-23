@@ -24,7 +24,7 @@ When the current folder is an app that already exists, run `node "${CLAUDE_PLUGI
 - The output says `shipyard`: Shipyard made it. If they asked to review it or bring it up to standard, read `references/upgrade.md` and follow it. If they asked for a new app, continue below.
 - The output says `general`: this is an existing app Shipyard did not make. Do not stop. Read `references/which-app.md` for the shared preflight, then `references/upgrade.md`. Start only on a yes to the proposed list.
 - The output says `damaged`: `.shipyard-app.json` is here but broken. Say so. Do not treat the folder as a general app.
-- There is no app folder yet, only an idea: continue below.
+- There is no app folder yet, only an idea: continue below. If it is a tool or a library that may already exist as an open-source project, run the prior-art check first (`/shipyard:prior-art`). Skip that for an ordinary app idea.
 
 ## Rules (always)
 

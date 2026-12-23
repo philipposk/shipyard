@@ -4,6 +4,10 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 
 ## Not released yet
 
+- New `insights` skill: counts what keeps going wrong in your Claude Code chats (on your computer, numbers only unless you ask for samples), proposes at most 3 fixes and later says whether each one helped.
+- New `prior-art` skill: before building a tool or a skill, looks on GitHub for projects that already do it and answers Adopt, Extend, Compose or Build.
+- New `live-check.mjs` proves a change is really live (the page, the new text, the commit). `ops` has a release guide built on it. New `key-push.mjs` sends a named key to Vercel or GitHub, and shows where a key is, never its value.
+- The habits that `setup` offers now sit between two marker lines, so running setup again updates them in place. Three new ones: do what was asked, do not stop the whole job at one block, say "live" only after seeing it live.
 - Deploy only uses addresses Vercel confirms, checks that the address really shows your app, and never takes over another project with the same name. Two apps in one shared Supabase project can no longer end up in the same place.
 - Verify now proves privacy on the live database, opens every API route signed out, looks for keys in the browser files, signs in through the real form and checks that the live site runs this commit. A check that could not run counts as not tested, never as safe. Deliberate exceptions go in the app's `.shipyard-verify.json` with a reason.
 - Key guard: everyday work passes (`grep -rn x src/`, `cp .env.example .env.local`, a commit message that names `.env.local`, `node --env-file=.env.local`, `vercel env pull .env.local`, `source .env.local && npm run x`), because searches are judged by the files really in the folder. More accidents are caught (`find -exec cat`, `bash -c env`, `sudo env`, `docker compose config`, `echo $OPENAI_API_KEY`, `~/.npmrc`, `~/.aws/credentials`, `.dev.vars`). A refusal names the command that works.
