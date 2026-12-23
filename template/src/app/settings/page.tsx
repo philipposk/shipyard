@@ -17,8 +17,8 @@ export default async function SettingsPage() {
       </div>
       <div className="space-y-4">
         <section className="card card-pad space-y-4" aria-labelledby="account-heading">
-          <h2 id="account-heading" className="m-0">Account</h2>
-          <p className="m-0 muted break-words">{user.email}</p>
+          <h2 id="account-heading">Account</h2>
+          <p className="muted break-words">{user.email}</p>
           <div className="flex flex-wrap gap-2">
             <Link href="/profile/edit" className="btn btn-secondary">
               Edit profile

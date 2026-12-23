@@ -19,11 +19,11 @@ export async function NewsletterSettings() {
 
   return (
     <section className="card card-pad space-y-4" aria-labelledby="newsletter-heading">
-      <h2 id="newsletter-heading" className="m-0">Email updates</h2>
+      <h2 id="newsletter-heading">Email updates</h2>
       {canSubscribe || subscribed ? (
         <NewsletterToggle initial={subscribed} />
       ) : (
-        <p className="m-0 muted">Email updates are not open yet. They start once sign-ups need a confirmed email address.</p>
+        <p className="muted">Email updates are not open yet. They start once sign-ups need a confirmed email address.</p>
       )}
       {admin && (
         <Link href="/admin/newsletter" className="btn btn-secondary">

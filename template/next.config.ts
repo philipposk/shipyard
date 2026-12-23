@@ -16,6 +16,8 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // `next dev` would add its own block to AGENTS.md, and the publish step refuses to run with unsaved changes.
+  agentRules: false,
   async headers() {
     return [
       {

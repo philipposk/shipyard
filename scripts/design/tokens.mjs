@@ -85,7 +85,7 @@ export const COLOR_WORDS = {
   card: 'card background',
   muted: 'grey text',
   line: 'thin lines',
-  lineStrong: 'input borders',
+  lineStrong: 'button outlines',
   accent: 'accent colour',
   accentContrast: 'text on accent buttons',
   focus: 'keyboard focus outline',

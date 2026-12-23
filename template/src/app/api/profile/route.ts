@@ -33,9 +33,10 @@ export async function GET(request: Request) {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const read = () => supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
-  let { data: profile } = await read();
+  let { data: profile, error } = await read();
   // No row yet (the app has no sign-up trigger, for example when it shares a Supabase project): create it.
-  if (!profile && (await ensureProfile(user.id, user.email))) profile = (await read()).data;
+  if (!error && !profile && (await ensureProfile(user.id, user.email))) ({ data: profile, error } = await read());
+  if (error) return NextResponse.json({ error: "Could not load your profile. Try again in a moment." }, { status: 503 });
 
   return NextResponse.json({ profile, user: { id: user.id, email: user.email } });
 }

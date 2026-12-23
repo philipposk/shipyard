@@ -44,7 +44,9 @@ const readIn = (appDir) => (rel) => readFile(path.join(appDir, ...rel.split("/")
 test("errors alone: files, database file, public routes, admin menu, Health page and Health check", async () => {
   const appDir = await makeApp("shop-errors", "sidebar");
   const dry = await core.planAddModule({ appDir, name: "errors" }, { modulesDir: MODULES });
-  assert.equal(dry.files.create.length, 18);
+  assert.equal(dry.files.create.length, 16);
+  // The two simple crash pages every app starts with make way for the ones that also report the problem.
+  assert.deepEqual(dry.files.overwrite, ["src/app/error.tsx", "src/app/global-error.tsx"]);
   await add(appDir, "errors");
   const read = readIn(appDir);
 
@@ -64,6 +66,8 @@ test("errors alone: files, database file, public routes, admin menu, Health page
   assert.ok(!(await read(".env.example")).match(/CRON_SECRET=\S/), "the example file holds no value");
   assert.match(await read(".env.example"), /^CRON_SECRET=$/m);
   assert.ok(!(await readFile(path.join(appDir, ".env.local"), "utf8").catch(() => "")).includes("CRON_SECRET"), "the module does not invent a cron secret: ops setup does");
+
+  assert.match(await read("src/app/error.tsx"), /components\/errors\/ErrorScreen/);
 
   // Adding twice does nothing.
   const again = await core.planAddModule({ appDir, name: "errors" }, { modulesDir: MODULES });

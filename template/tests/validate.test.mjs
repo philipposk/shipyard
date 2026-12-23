@@ -58,3 +58,9 @@ test("parseProfileInput explains what is wrong", () => {
   assert.match(parseProfileInput({ display_name: "x".repeat(MAX_DISPLAY_NAME_LENGTH + 1) }).error, /display name/i);
   assert.match(parseProfileInput({ display_name: "Sam", bio: "x".repeat(MAX_BIO_LENGTH + 1) }).error, /bio/i);
 });
+
+test("a profile field that was not sent is left alone", () => {
+  assert.deepEqual(parseProfileInput({ display_name: "Sam" }), { value: { display_name: "Sam" } });
+  assert.deepEqual(parseProfileInput({ bio: "" }), { value: { bio: "" } });
+  assert.match(parseProfileInput({ bio: null }).error, /bio/i);
+});

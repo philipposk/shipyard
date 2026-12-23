@@ -47,6 +47,7 @@ test('a new app passes every offline check with every preset look, without a sin
     const text = await readFile(path.join(dir, rel), 'utf8');
     await put(dir, rel, text.replaceAll('<APP_SLUG>', 'tea').replaceAll('<APP_NAME>', 'Tea Shop').replaceAll('<APP_LAYOUT>', 'bottom-nav'));
   }
+  await writeFile(path.join(dir, 'public', 'og-image.png'), 'this app has its own share picture');
   const ctx = { appDir: dir, url: null, app: null, secrets: new Map() };
   for (const check of [proxy, database]) {
     const r = await check(ctx);

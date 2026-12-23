@@ -30,7 +30,7 @@ export function WithdrawButton() {
 
   if (step === "done") {
     return (
-      <p role="status" className="m-0">
+      <p role="status">
         Your withdrawal is received and your plan has ended.
         {refunded
           ? " What you paid, minus the days you used, is on its way back to your card."
@@ -50,7 +50,7 @@ export function WithdrawButton() {
 
   return (
     <div className="space-y-2">
-      <p className="m-0">
+      <p>
         This ends your plan now. You pay only for the days you used and get the rest back. This cannot be undone.
       </p>
       <div className="flex flex-wrap gap-2">

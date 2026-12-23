@@ -92,7 +92,7 @@ test('verified sign-up: resend route is rate limited, same answer for every emai
   const confirm = await read('src/app/auth/confirm/route.ts');
   assert.match(confirm, /exchangeCodeForSession/);
   assert.match(confirm, /confirm_failed/);
-  const page = await read('src/app/sign-in/page.tsx');
+  const page = await read('src/app/sign-in/sign-in-form.tsx');
   assert.match(page, /Check your email/);
   assert.match(page, /isEmailNotConfirmed/);
   assert.match(page, /\/api\/auth\/resend-confirmation/);

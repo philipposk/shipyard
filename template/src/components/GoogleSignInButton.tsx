@@ -52,7 +52,7 @@ export function GoogleSignInButton({ next, onError }: { next: string | null; onE
           Continue with Google
         </button>
       </GoogleIdentityButton>
-      <p className="text-xs text-center muted m-0">or use email</p>
+      <p className="text-xs text-center muted">or use email</p>
     </div>
   );
 }

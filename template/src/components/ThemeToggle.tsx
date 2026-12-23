@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { DEFAULT_THEME } from "@/lib/theme";
+import { DEFAULT_THEME, THEME_COLORS } from "@/lib/theme";
 
 type Theme = "light" | "dark" | "system";
 
@@ -23,6 +23,7 @@ function readTheme(): Theme {
 function applyTheme(theme: Theme) {
   const dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? THEME_COLORS.dark : THEME_COLORS.light);
 }
 
 function setTheme(theme: Theme) {

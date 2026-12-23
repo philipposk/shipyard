@@ -95,5 +95,5 @@ test("the app wires the timeouts into the clients, the proxy, the health route a
   assert.doesNotMatch(health.replace(/\/\/.*/g, ""), /head:\s*true/);
   assert.match(health, /status:\s*503/);
   assert.match(health, /AbortSignal\.timeout/);
-  assert.match(read("src/app/sign-in/page.tsx"), /AUTH_TIMEOUT_MESSAGE/);
+  assert.match(read("src/app/sign-in/sign-in-form.tsx"), /AUTH_TIMEOUT_MESSAGE/);
 });

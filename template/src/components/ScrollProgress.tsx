@@ -16,14 +16,7 @@ export function ScrollProgress() {
   }, []);
 
   return (
-    <div
-      className="scroll-progress"
-      style={{ width: `${width}%` }}
-      role="progressbar"
-      aria-valuenow={Math.round(width)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-label="Page scroll progress"
-    />
+    // Decoration: a screen reader already knows where it is on the page.
+    <div className="scroll-progress" style={{ width: `${width}%` }} aria-hidden="true" />
   );
 }

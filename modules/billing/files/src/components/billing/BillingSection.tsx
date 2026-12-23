@@ -28,8 +28,8 @@ export async function BillingSection({ justPaid = false }: { justPaid?: boolean 
   if (error) {
     return (
       <section className="card card-pad space-y-2" aria-labelledby="billing-heading">
-        <h2 id="billing-heading" className="m-0">Billing</h2>
-        <p className="m-0" role="alert">We could not load your plan. Reload the page in a minute.</p>
+        <h2 id="billing-heading">Billing</h2>
+        <p role="alert">We could not load your plan. Reload the page in a minute.</p>
       </section>
     );
   }
@@ -51,10 +51,10 @@ export async function BillingSection({ justPaid = false }: { justPaid?: boolean 
   return (
     <section className="card card-pad space-y-4" aria-labelledby="billing-heading">
       <RefreshWhilePending active={justPaid && !info.paid} />
-      <h2 id="billing-heading" className="m-0">Billing</h2>
+      <h2 id="billing-heading">Billing</h2>
       <div>
-        <p className="m-0"><strong>{info.plan.name}</strong></p>
-        <p className="m-0 muted">{line}</p>
+        <p><strong>{info.plan.name}</strong></p>
+        <p className="muted">{line}</p>
       </div>
       <div className="flex flex-wrap gap-2">
         {customer?.stripe_customer_id && enabled && <PortalButton />}
@@ -66,8 +66,8 @@ export async function BillingSection({ justPaid = false }: { justPaid?: boolean 
       </div>
       {info.paid && enabled && canWithdraw && (
         <div className="space-y-2">
-          <h3 className="m-0">Changed your mind?</h3>
-          <p className="m-0 muted">In the first 14 days after you buy, you can withdraw from the contract. You pay only for the days you used.</p>
+          <h3>Changed your mind?</h3>
+          <p className="muted">In the first 14 days after you buy, you can withdraw from the contract. You pay only for the days you used.</p>
           <WithdrawButton />
         </div>
       )}

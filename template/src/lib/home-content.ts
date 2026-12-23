@@ -58,7 +58,7 @@ export interface HomeContent {
 export const HOME: HomeContent = {
   headline: BRAND.name,
   subline: BRAND.tagline,
-  ctaPrimary: { label: "Get started", href: "/sign-in" },
+  ctaPrimary: { label: "Get started", href: "/sign-in?mode=signup" },
   ctaSecondary: { label: "Learn more", href: "/about" },
   points: [
     { title: "Yours alone", text: "Everything you add stays private to your account." },

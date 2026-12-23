@@ -21,6 +21,12 @@ export const ADMIN_LINKS: readonly { href: string; label: string }[] = [
   { href: "/admin/health", label: "Health" },
 ];
 
+/** Privacy and terms: in the menu of every layout, under every public page and on the sign-up form. */
+export const LEGAL_LINKS: readonly { href: string; label: string }[] = [
+  { href: "/privacy", label: "Privacy" },
+  { href: "/terms", label: "Terms" },
+];
+
 export function isActivePath(pathname: string, href: string): boolean {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 }

@@ -15,6 +15,7 @@ import { addImports, insertAtAnchor, addToArray, addNavItem } from './patch.mjs'
 import { skillHint } from '../lib/agent.mjs';
 
 export const MODULES_DIR = path.join(PLUGIN_ROOT, 'modules');
+const TEMPLATE_DIR = path.join(PLUGIN_ROOT, 'template');
 
 const NAME_RE = /^[a-z][a-z0-9-]{1,30}$/;
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -48,7 +49,7 @@ export function validateManifest(m, dirName) {
   for (const key of ['required', 'optional']) {
     if (env[key] !== undefined && (!isStrArray(env[key]) || !env[key].every((n) => ENV_RE.test(n)))) p.push(`env.${key} must be a list of variable names`);
   }
-  for (const key of ['perAppSecrets', 'generatedEnv', 'proxyPublic', 'dependsOn', 'stripeEvents', 'next', 'requiresFiles']) {
+  for (const key of ['perAppSecrets', 'generatedEnv', 'proxyPublic', 'dependsOn', 'stripeEvents', 'next', 'requiresFiles', 'replaces']) {
     if (m[key] !== undefined && !isStrArray(m[key])) p.push(`${key} must be a list of text`);
   }
   if (isStrArray(m.perAppSecrets) && !m.perAppSecrets.every((n) => ENV_RE.test(n))) p.push('perAppSecrets must be variable names');
@@ -172,6 +173,12 @@ function renderFile(buf, rel, values) {
   return text.includes('<APP_') ? Buffer.from(fillPlaceholders(text, ext, values), 'utf8') : buf;
 }
 
+/** Is this app file still exactly what the template put there? Then a module may bring its own version of it. */
+async function isStarterFile(rel, existing, values) {
+  const starter = await readIfExists(path.join(TEMPLATE_DIR, ...rel.split('/')));
+  return Boolean(starter) && sameBytes(existing, renderFile(starter, rel, values));
+}
+
 /** One value on one line: { "a": 1, "b": { "c": 2 } }. */
 function inlineJson(value) {
   if (Array.isArray(value)) return `[${value.map(inlineJson).join(', ')}]`;
@@ -260,7 +267,7 @@ export async function planAddModule(opts, deps = {}) {
       plan._writes.set(rel, wanted);
     } else if (sameBytes(existing, wanted)) {
       plan.files.same.push(rel);
-    } else if (force.has(rel)) {
+    } else if (force.has(rel) || ((m.replaces ?? []).includes(rel) && await isStarterFile(rel, existing, values))) {
       plan.files.overwrite.push(rel);
       plan._writes.set(rel, wanted);
     } else {

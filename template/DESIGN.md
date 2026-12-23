@@ -16,7 +16,7 @@ Defined in `src/app/globals.css` between the `shipyard:tokens:light` and `shipya
 | card background | `--card` | `#ffffff` | `#171b22` |
 | grey text | `--muted` | `#5b6270` | `#9aa3b2` |
 | thin lines | `--line` | `#e3e6eb` | `#262c36` |
-| input borders | `--line-strong` | `#b9bfca` | `#3a4250` |
+| button outlines | `--line-strong` | `#b9bfca` | `#3a4250` |
 | accent colour | `--accent` | `#2563eb` | `#6b9bff` |
 | text on accent buttons | `--accent-contrast` | `#ffffff` | `#0a0f1a` |
 | keyboard focus outline | `--focus` | `#2563eb` | `#6b9bff` |

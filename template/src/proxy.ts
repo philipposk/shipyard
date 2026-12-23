@@ -8,7 +8,7 @@
 // sign-in; it checks the database itself.
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
-import { AUTH_DEADLINE_MS, AUTH_REQUEST_MS, AUTH_TIMEOUT_MESSAGE, gateFetch, withDeadline } from "@/lib/supabase/auth-fetch.mjs";
+import { AUTH_DEADLINE_MS, AUTH_REQUEST_MS, AUTH_TIMEOUT_MESSAGE, SIGN_IN_UNAVAILABLE_HEADER, gateFetch, withDeadline } from "@/lib/supabase/auth-fetch.mjs";
 import { authCookieOptions, hasAuthCookie } from "@/lib/supabase/cookies";
 import { SUPABASE_SCHEMA } from "@/lib/supabase/schema.mjs";
 import { SITE_SLUG } from "@/lib/constants";
@@ -160,7 +160,9 @@ export async function proxy(req: NextRequest) {
     if (databaseUnreachable) {
       const down = databaseDown(req);
       if (down) return down;
-      return out.res;
+      const headers = new Headers(req.headers);
+      headers.set(SIGN_IN_UNAVAILABLE_HEADER, "1");
+      return withLogin(out.res, NextResponse.next({ request: { headers } }));
     }
   }
 

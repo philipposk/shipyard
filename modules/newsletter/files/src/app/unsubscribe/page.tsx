@@ -20,7 +20,7 @@ export default async function UnsubscribePage({ searchParams }: { searchParams: 
           <UnsubscribeForm token={token as string} brandName={BRAND.name} />
         ) : (
           <>
-            <p className="m-0 muted">The link is incomplete or out of date. Sign in and switch updates off in Settings instead.</p>
+            <p className="muted">The link is incomplete or out of date. Sign in and switch updates off in Settings instead.</p>
             <Link href="/settings" className="btn btn-primary">
               Open Settings
             </Link>

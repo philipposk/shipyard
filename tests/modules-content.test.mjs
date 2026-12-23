@@ -147,7 +147,7 @@ for (const order of [['billing', 'newsletter'], ['newsletter', 'billing']]) {
     assert.ok(settings.includes('<BillingSection />') && settings.includes('<NewsletterSettings />'));
     assert.match(await read('src/lib/health/checks.ts'), /\.\.\.billingHealthChecks[\s\S]*\.\.\.newsletterHealthChecks|\.\.\.newsletterHealthChecks[\s\S]*\.\.\.billingHealthChecks/);
     assert.match(await read('src/lib/account/pre-delete.ts'), /run: cancelBillingOnDelete/);
-    assert.match(await read('src/app/sign-in/page.tsx'), /mode === "signup" && <SignupNewsletterOptIn email=\{email\} \/>/);
+    assert.match(await read('src/app/sign-in/sign-in-form.tsx'), /mode === "signup" && <SignupNewsletterOptIn email=\{email\} \/>/);
     assert.match(await read('src/app/layout.tsx'), /<NewsletterIntentApplier \/>/);
     assert.match(await read('src/lib/nav.ts'), /href: "\/pricing"/);
     assert.match(await read('src/lib/billing/plans.ts'), /"lookupKey": "shop-(?:billing|newsletter)_pro_monthly"/);

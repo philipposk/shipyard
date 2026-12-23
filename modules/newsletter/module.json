@@ -97,7 +97,7 @@
     },
     {
       "id": "newsletter-signup-box",
-      "file": "src/app/sign-in/page.tsx",
+      "file": "src/app/sign-in/sign-in-form.tsx",
       "kind": "anchor",
       "anchor": "{error && <p className=\"form-error\"",
       "position": "before",

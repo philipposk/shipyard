@@ -1,8 +1,8 @@
 import "server-only";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { AUTH_DEADLINE_MS, withDeadline } from "@/lib/supabase/auth-fetch.mjs";
+import { AUTH_DEADLINE_MS, SIGN_IN_UNAVAILABLE_HEADER, withDeadline } from "@/lib/supabase/auth-fetch.mjs";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { hasAuthCookie } from "@/lib/supabase/cookies";
 
@@ -18,16 +18,29 @@ export interface SessionUser {
  * No login cookie means we do not call Supabase at all. A call that does not answer in time
  * is treated as signed out for this request, so a stalled database cannot hold the page open.
  */
-export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
+export const getSessionUser = cache(async (): Promise<SessionUser | null> => (await readSession()).user);
+
+/**
+ * True when there is a login cookie but nobody could check it in time. A public page then says "try again in a moment"
+ * instead of showing a member the page for visitors.
+ */
+export const sessionUnavailable = cache(async (): Promise<boolean> => (await readSession()).unavailable);
+
+const SIGNED_OUT = { user: null, unavailable: false };
+const NO_ANSWER = { user: null, unavailable: true };
+
+const readSession = cache(async (): Promise<{ user: SessionUser | null; unavailable: boolean }> => {
+  if (!(await hasSessionCookie())) return SIGNED_OUT;
+  // src/proxy.ts has just waited for the same answer and did not get one: do not wait again.
+  if ((await headers()).has(SIGN_IN_UNAVAILABLE_HEADER)) return NO_ANSWER;
   try {
-    if (!(await hasSessionCookie())) return null;
     const supabase = await createSupabaseServer();
     const raced = await withDeadline(supabase.auth.getClaims(), AUTH_DEADLINE_MS);
-    if (raced.timedOut) return null;
+    if (raced.timedOut || raced.value.error?.name === "AuthRetryableFetchError") return NO_ANSWER;
     const claims = raced.value.data?.claims;
-    return claims?.sub ? { id: claims.sub, email: claims.email ?? null } : null;
+    return claims?.sub ? { user: { id: claims.sub, email: claims.email ?? null }, unavailable: false } : SIGNED_OUT;
   } catch {
-    return null;
+    return NO_ANSWER;
   }
 });
 

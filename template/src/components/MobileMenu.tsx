@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { SignOutButton } from "./SignOutButton";
-import { ADMIN_LINKS } from "@/lib/nav";
+import { useMenu } from "./use-menu";
+import { ADMIN_LINKS, LEGAL_LINKS } from "@/lib/nav";
 
 interface MobileMenuProps {
   signedIn?: boolean;
@@ -14,47 +13,24 @@ interface MobileMenuProps {
 
 /** The ☰ button in the top bar. Opaque card so text stays readable over any page. */
 export function MobileMenu({ signedIn, isAdmin = false }: MobileMenuProps) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const pathname = usePathname();
-  const [lastPath, setLastPath] = useState(pathname);
-
-  // Close when the page changes (adjusting state during render is the React-approved way to do this).
-  if (pathname !== lastPath) {
-    setLastPath(pathname);
-    setOpen(false);
-  }
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const { open, toggle, ref, buttonRef } = useMenu();
 
   const links = signedIn
-    ? [{ href: "/settings", label: "Settings" }, ...(isAdmin ? ADMIN_LINKS : [])]
+    ? [{ href: "/settings", label: "Settings" }, ...(isAdmin ? ADMIN_LINKS : []), ...LEGAL_LINKS]
     : [
         { href: "/sign-in", label: "Sign in" },
         { href: "/about", label: "About" },
         { href: "/help", label: "Help" },
+        ...LEGAL_LINKS,
       ];
 
   return (
     <div className="relative" ref={ref}>
       <button
+        ref={buttonRef}
         type="button"
         className="btn btn-ghost px-3"
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
         aria-expanded={open}
         aria-haspopup="true"
         aria-label="Menu"

@@ -1,16 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { AppMark } from "./AppMark";
 import { NavIcon } from "./NavIcon";
 import { SkipLink } from "./SkipLink";
 import { MobileMenu } from "./MobileMenu";
 import { SignOutButton } from "./SignOutButton";
 import { ThemeToggle } from "./ThemeToggle";
+import { useMenu } from "./use-menu";
 import { BRAND } from "@/lib/constants";
-import { ADMIN_LINKS, NAV_ITEMS, isActivePath } from "@/lib/nav";
+import { ADMIN_LINKS, LEGAL_LINKS, NAV_ITEMS, isActivePath } from "@/lib/nav";
 
 interface SidebarShellProps {
   children: React.ReactNode;
@@ -28,32 +27,8 @@ interface SidebarShellProps {
  * built from the same page list.
  */
 export function SidebarShell({ children, userLabel, activeHref, isAdmin = false }: SidebarShellProps) {
-  const pathname = usePathname();
+  const { open: menuOpen, toggle, ref: menuRef, buttonRef, pathname } = useMenu();
   const current = activeHref ?? pathname;
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [lastPath, setLastPath] = useState(pathname);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  if (pathname !== lastPath) {
-    setLastPath(pathname);
-    setMenuOpen(false);
-  }
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointer = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen]);
 
   return (
     <div>
@@ -78,15 +53,16 @@ export function SidebarShell({ children, userLabel, activeHref, isAdmin = false 
           <ThemeToggle showLabel />
           <div className="sb-user" ref={menuRef}>
             <button
+              ref={buttonRef}
               type="button"
               className="menu-item"
               aria-haspopup="true"
               aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((o) => !o)}
+              onClick={toggle}
             >
               <span
                 className="grid place-items-center rounded-full font-bold shrink-0"
-                style={{ width: 28, height: 28, background: "var(--accent-soft)", color: "var(--accent)", fontSize: 13 }}
+                style={{ width: 28, height: 28, background: "var(--accent-soft)", color: "var(--accent-text)", fontSize: 13 }}
                 aria-hidden="true"
               >
                 {(userLabel?.trim()[0] ?? "A").toUpperCase()}
@@ -104,6 +80,11 @@ export function SidebarShell({ children, userLabel, activeHref, isAdmin = false 
                       {l.label}
                     </Link>
                   ))}
+                {LEGAL_LINKS.map((l) => (
+                  <Link key={l.href} href={l.href} className="menu-item">
+                    {l.label}
+                  </Link>
+                ))}
                 <SignOutButton className="menu-item" />
               </div>
             )}

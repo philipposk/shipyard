@@ -15,15 +15,15 @@ export async function UpgradeGate({ title, children }: { title: string; children
   } catch {
     return (
       <div className="card card-pad">
-        <p className="m-0" role="alert">We could not check your plan. Reload the page in a minute.</p>
+        <p role="alert">We could not check your plan. Reload the page in a minute.</p>
       </div>
     );
   }
   if (plan && isPaidPlan(plan)) return <>{children}</>;
   return (
     <div className="card card-pad space-y-3">
-      <h2 className="m-0">{title}</h2>
-      <p className="m-0 muted">This is part of the paid plan.</p>
+      <h2>{title}</h2>
+      <p className="muted">This is part of the paid plan.</p>
       <Link href={user ? "/pricing" : "/sign-in?next=/pricing"} className="btn btn-primary">
         {user ? "See plans" : "Sign in to see plans"}
       </Link>

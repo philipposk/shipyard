@@ -21,6 +21,10 @@
     "tests/errors-scrub.test.mjs",
     "tests/errors-summary.test.mjs"
   ],
+  "replaces": [
+    "src/app/error.tsx",
+    "src/app/global-error.tsx"
+  ],
   "migrations": [
     "error_log.sql"
   ],

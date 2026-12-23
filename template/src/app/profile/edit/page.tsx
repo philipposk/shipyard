@@ -12,9 +12,19 @@ export default async function ProfileEditPage() {
   const supabase = await createSupabaseServer();
   const read = () =>
     supabase.from("profiles").select("display_name, bio, onboarding_complete").eq("id", user.id).maybeSingle();
-  let { data: profile } = await read();
+  let { data: profile, error } = await read();
   // No row yet (the app has no sign-up trigger, for example when it shares a Supabase project): create it.
-  if (!profile && (await ensureProfile(user.id, user.email))) profile = (await read()).data;
+  if (!error && !profile && (await ensureProfile(user.id, user.email))) ({ data: profile, error } = await read());
+  // Never show the form with empty fields when the read failed: saving it would erase what the person wrote before.
+  if (error) {
+    return (
+      <AppShell signedIn userLabel={user.email ?? undefined}>
+        <h1 className="page-title mb-4">Your profile</h1>
+        <p className="form-error mb-4" role="alert">Could not load your profile. Try again in a moment.</p>
+        <a href="" className="btn btn-secondary">Try again</a>
+      </AppShell>
+    );
+  }
   const finished = profile?.onboarding_complete === true;
 
   return (

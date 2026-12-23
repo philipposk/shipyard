@@ -6,6 +6,9 @@
 // the visitor sees a spinner or a bare timeout page.
 // Plain JavaScript on purpose: `npm test` loads this file directly, without a build step.
 
+/** Set by src/proxy.ts on the request when the sign-in check did not answer, so the page does not wait for it a second time. */
+export const SIGN_IN_UNAVAILABLE_HEADER = "x-sign-in-unavailable";
+
 export const AUTH_TIMEOUT_MS = 20_000;
 export const AUTH_TIMEOUT_MESSAGE = "Sign-in isn't responding, try again in a few minutes.";
 export const AUTH_REQUEST_MS = 3_000;

@@ -26,7 +26,7 @@ export default async function PricingPage() {
       <div className="space-y-4">
         <TestModeBanner />
         {!enabled && (
-          <p className="m-0 muted" role="status">
+          <p className="muted" role="status">
             Paid plans are not available yet.
             {admin ? " Finish the payments setup in Shipyard, then this page starts working." : ""}
           </p>
@@ -38,13 +38,13 @@ export default async function PricingPage() {
             return (
               <section key={plan.id} className="card card-pad flex flex-col gap-4" aria-labelledby={`plan-${plan.id}`}>
                 <div>
-                  <h2 id={`plan-${plan.id}`} className="m-0">{plan.name}</h2>
-                  <p className="m-0 mt-2">
+                  <h2 id={`plan-${plan.id}`}>{plan.name}</h2>
+                  <p className="mt-2">
                     <span className="text-3xl font-semibold">{formatPrice(plan)}</span>
                     {paid && <span className="muted"> a {intervalLabel(plan)}</span>}
                   </p>
                 </div>
-                <ul className="m-0 space-y-2 pl-5 list-disc grow">
+                <ul className="space-y-2 pl-5 list-disc grow">
                   {plan.freeQuota && <li>Up to {plan.freeQuota.amount} {plan.freeQuota.unit}</li>}
                   {plan.features.map((feature) => (
                     <li key={feature}>{feature}</li>
@@ -73,7 +73,7 @@ export default async function PricingPage() {
             );
           })}
         </div>
-        {paidPlans().length > 0 && <p className="m-0 muted">The price you see is the full price. Nothing is added when you pay.</p>}
+        {paidPlans().length > 0 && <p className="muted">The price you see is the full price. Nothing is added when you pay.</p>}
       </div>
     </AppShell>
   );

@@ -44,7 +44,7 @@ function parseDraft(text: string): { subject: string; bodyMd: string } {
 export function NewsletterComposer({ adminEmail }: { adminEmail: string }) {
   // The saved draft lives in this browser, so it can only be read after the page has loaded (null until then).
   const saved = useSyncExternalStore<string | null>(noSubscribe, readDraftText, () => null);
-  if (saved === null) return <p className="m-0 muted">Loading…</p>;
+  if (saved === null) return <p className="muted">Loading…</p>;
   return <ComposerForm adminEmail={adminEmail} draft={parseDraft(saved)} />;
 }
 
@@ -148,11 +148,11 @@ function ComposerForm({ adminEmail, draft }: { adminEmail: string; draft: { subj
 
   return (
     <div className="space-y-6">
-      <p className="m-0 muted">{state ? `${people} said yes to updates.` : "Loading…"}</p>
+      <p className="muted">{state ? `${people} said yes to updates.` : "Loading…"}</p>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="card card-pad space-y-4" aria-labelledby="compose-heading">
-          <h2 id="compose-heading" className="m-0">Write</h2>
+          <h2 id="compose-heading">Write</h2>
           <div>
             <label htmlFor="nl-subject" className="field-label">Subject</label>
             <input id="nl-subject" className="input" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} />
@@ -160,14 +160,14 @@ function ComposerForm({ adminEmail, draft }: { adminEmail: string; draft: { subj
           <div>
             <label htmlFor="nl-body" className="field-label">Message</label>
             <textarea id="nl-body" className="input" rows={14} value={bodyMd} onChange={(e) => setBodyMd(e.target.value)} />
-            <p className="m-0 mt-2 text-sm muted"># Heading, **bold**, *italic*, [link](https://example.com), - list item</p>
+            <p className="mt-2 text-sm muted"># Heading, **bold**, *italic*, [link](https://example.com), - list item</p>
           </div>
           {message && <p className={message.error ? "form-error" : "m-0"} role={message.error ? "alert" : "status"}>{message.text}</p>}
           {state && !state.emailConfigured && <p className="form-error" role="alert">Email sending is not set up yet.</p>}
           {state && state.emailConfigured && !state.senderConfigured && (
-            <p className="m-0 muted">Sending to everyone is off until you verify your domain. You can still send yourself a test.</p>
+            <p className="muted">Sending to everyone is off until you verify your domain. You can still send yourself a test.</p>
           )}
-          {state && state.senderConfigured && count === 0 && <p className="m-0 muted">Nobody has said yes to updates yet.</p>}
+          {state && state.senderConfigured && count === 0 && <p className="muted">Nobody has said yes to updates yet.</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-secondary" onClick={() => void sendTest()} disabled={!ready || Boolean(busy) || !state?.emailConfigured}>
               {busy === "test" ? "Sending…" : "Send a test to me"}
@@ -184,15 +184,15 @@ function ComposerForm({ adminEmail, draft }: { adminEmail: string; draft: { subj
         </section>
 
         <section className="card card-pad space-y-4" aria-labelledby="preview-heading">
-          <h2 id="preview-heading" className="m-0">Preview</h2>
+          <h2 id="preview-heading">Preview</h2>
           <iframe title="Email preview" sandbox="" srcDoc={preview} className="w-full border-0 rounded-[var(--radius-sm)]" style={{ height: 520 }} />
         </section>
       </div>
 
       <section className="card" aria-labelledby="sends-heading">
-        <h2 id="sends-heading" className="card-pad m-0">Sent so far</h2>
+        <h2 id="sends-heading" className="card-pad">Sent so far</h2>
         {state && state.sends.length === 0 ? (
-          <p className="card-pad m-0 muted">Nothing sent yet.</p>
+          <p className="card-pad muted">Nothing sent yet.</p>
         ) : (
           state?.sends.map((send) => (
             <div key={send.id} className="list-row">
