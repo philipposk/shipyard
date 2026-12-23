@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { appValues, renderFile } from '../scripts/modules/core.mjs';
-import { closest, mergeValues, similarity, updateApp, versionAtOrBefore, CONFLICT_DIR } from '../scripts/update/core.mjs';
+import { closest, mergeValues, similarity, fasterPolicies, markDesignPart, updateApp, versionAtOrBefore, CONFLICT_DIR } from '../scripts/update/core.mjs';
 import { currentFiles, loadHistory } from '../scripts/update/history.mjs';
 import { tempDir } from './verify-helpers.mjs';
 
@@ -70,12 +70,17 @@ test('an old app: untouched files are replaced, changed ones combined, deleted o
   assert.ok(nav.includes('label: "Teas"') && nav.includes('LEGAL_LINKS'), 'the owner\'s word and our new list');
   assert.match(await app.read('src/app/globals.css'), /@layer components[\s\S]*\.my-own-class/);
   assert.equal(await app.read('supabase/migrations/0002_items.sql'), migration);
-  assert.deepEqual(r.migrations, ['supabase/migrations/0006_limits.sql']);
+  assert.deepEqual(r.migrations, ['supabase/migrations/0006_limits.sql', 'supabase/migrations/0007_faster_policies.sql']);
+  const faster = await app.read('supabase/migrations/0007_faster_policies.sql');
+  assert.equal(faster.match(/^create policy/gm).length, 7);
+  assert.doesNotMatch(faster, /(?<!select )auth\.uid\(\)/);
   assert.match(await app.read('src/lib/constants.ts'), /Tea Notes[\s\S]*Notes about \\"good\\" tea/);
   assert.equal(await app.has('src/app/about/page.tsx'), false);
   assert.match(await app.read('src/app/items/page.tsx'), /Mine/);
   for (const rel of [...r.created, ...r.updated, ...r.combined]) assert.doesNotMatch(await app.read(rel), /^(?:<{7}|>{7}) |<APP_[A-Z_]+>/m, rel);
-  assert.ok(JSON.parse(await app.read('package.json')).dependencies.next);
+  const pkg = JSON.parse(await app.read('package.json'));
+  assert.ok(pkg.dependencies.next);
+  assert.equal(pkg.scripts.prebuild, 'node scripts/sync-brand.mjs', 'new scripts arrive');
   if (process.platform !== 'win32') assert.ok((await stat(path.join(app.dir, '.githooks', 'pre-push'))).mode & 0o100, 'the key-leak check still runs before a push');
 
   app.commit();
@@ -121,4 +126,23 @@ test('finding the version a file came from', () => {
   assert.equal(similarity('a\nb', 'c\nd'), 0);
   assert.equal(closest('a\nb\nx', [{ version: '2', text: 'c\nd' }, { version: '1', text: 'a\nb' }]).version, '1');
   assert.equal(versionAtOrBefore({ versions: { '0.8.9': {}, '0.8.10': {}, '0.9.0': {} } }, '0.8.12'), '0.8.10');
+});
+
+test('DESIGN.md keeps the look of the app, and gets a place for its own rules', () => {
+  const start = '<!-- shipyard:design:start (written by the design step) -->';
+  const old = `# Tea design\n\n${start}\n\n| accent | \`#123456\` |\n\n## Source\n\nA ready-made look.\n`;
+  const marked = markDesignPart(`${old}\n## My rules\n\nNo red.\n`);
+  assert.match(marked, /#123456[\s\S]*A ready-made look\.\n<!-- shipyard:design:end -->\n\n## Notes for this app[\s\S]*## My rules\n\nNo red\.\n$/);
+  assert.equal(markDesignPart(marked), marked, 'nothing more the second time');
+  assert.equal(markDesignPart('# My own design file\n'), null);
+});
+
+test('faster rules: only for a rule that is still ours and still slow', () => {
+  const rule = (name, test) => `drop policy if exists "${name}" on public.items;\ncreate policy "${name}" on public.items\n  for select to authenticated using (${test});\n`;
+  const slow = rule('own', 'user_id = auth.uid()');
+  const fast = rule('own', 'user_id = (select auth.uid())');
+  assert.match(fasterPolicies([slow], [fast], [slow]), /\(select auth\.uid\(\)\)/);
+  assert.equal(fasterPolicies([slow, fast], [fast], [slow]), null, 'done already');
+  assert.equal(fasterPolicies([rule('own', 'user_id = auth.uid() or shared')], [fast], [slow]), null, 'the owner changed it');
+  assert.equal(fasterPolicies([], [fast], [slow]), null, 'the app dropped that table');
 });

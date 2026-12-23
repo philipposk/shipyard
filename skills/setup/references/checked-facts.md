@@ -11,6 +11,9 @@ Live-checked on 8 Nov 2026. When a number here changes, update this file and the
 | Vercel Pro | $20 per user/month | vercel.com/pricing |
 | Supabase free | Projects pause after ~1 week of inactivity | supabase.com/pricing |
 | Supabase Pro | $25/month | supabase.com/pricing |
+| Supabase access token (checked 23 Dec 2026) | Two kinds: a legacy token (everything the account can do) and a scoped one with chosen permissions | supabase.com/docs/reference/api/introduction |
+| Stripe practice mode (checked 23 Dec 2026) | Sandboxes take the place of the old test mode switch | docs.stripe.com/sandboxes |
+| CodeRabbit free (checked 23 Dec 2026) | Public repos: full reviews. Private repos: a summary only | coderabbit.ai/pricing |
 | Apple Developer Program | $99/year (individual) | developer.apple.com/support/compare-memberships |
 | Google Play developer | $25 one-time; new personal accounts need a closed test with 12 testers opted in for the prior 14 days | support.google.com/googleplay/android-developer/answer/6112435 |
 | Instagram carousel | Up to 20 images per post (in-app) | creators.instagram.com |

@@ -10,6 +10,7 @@ import { run as realRun } from '../lib/run.mjs';
 import { ProvisionError, atomicWrite, readAppConfig, writeAppConfig } from '../provision/common.mjs';
 import { mergeEnv, readEnvText } from '../provision/envfile.mjs';
 import { MODULES_DIR, appValues, formatIsolation, listModules, loadModule, planAddModule, renderFile } from '../modules/core.mjs';
+import { DESIGN_MD_END, DESIGN_MD_START } from '../design/design-md.mjs';
 import { currentFiles, loadHistory, versionsOf } from './history.mjs';
 
 export const CONFLICT_DIR = '.shipyard/update';
@@ -89,6 +90,46 @@ export function mergeValues(base = {}, current = {}, wanted = {}) {
     }
   }
   return { value: out, changed };
+}
+
+/**
+ * DESIGN.md of an app: the part the design step wrote describes the app's own look, so it is never compared with ours.
+ * A file from before there was an end marker gets one after its "Source" part, plus the place for the owner's own rules.
+ * Returns the finished text, or null when the file is not one the design step wrote.
+ */
+export function markDesignPart(text) {
+  const s = String(text).replace(/\r\n/g, '\n');
+  if (!s.includes(DESIGN_MD_START)) return null;
+  if (s.includes(DESIGN_MD_END)) return s;
+  const source = s.indexOf('\n## Source\n');
+  if (source === -1) return null;
+  const next = s.indexOf('\n## ', source + 5);
+  const own = next === -1 ? '' : s.slice(next + 1).trimEnd();
+  const notes = own.includes('## Notes for this app') ? own : ['## Notes for this app\n\nWrite this app\'s own design rules here. A new look replaces only the part above this heading.', own].filter(Boolean).join('\n\n');
+  return `${(next === -1 ? s : s.slice(0, next)).trimEnd()}\n${DESIGN_MD_END}\n\n${notes}\n`;
+}
+
+const POLICY_FILES = ['0001_profiles.sql', '0002_items.sql'];
+const POLICY = /^drop policy if exists "[^"]+" on public\.\w+;\ncreate policy "([^"]+)" on public\.\w+[^;]*;/gm;
+const policiesIn = (sql) => new Map([...sql.replace(/\r\n/g, '\n').matchAll(POLICY)].map((m) => [m[1], m[0]]));
+const perRow = (sql) => /(?<!select )\bauth\.uid\(\)/i.test(sql);
+
+/**
+ * Apps made before 0.12 ask who is signed in once per row. The files that did that have run, so the better rules come
+ * as a new file. `migrations`: the text of the app's database files in order. Null when there is nothing to do: a rule
+ * the owner changed is left to them.
+ */
+export function fasterPolicies(migrations, wanted, past) {
+  const latest = new Map();
+  for (const sql of migrations) for (const [name, text] of policiesIn(sql)) latest.set(name, text);
+  const known = new Set(past.flatMap((sql) => [...policiesIn(sql).values()]));
+  const better = [];
+  for (const [name, text] of policiesIn(wanted.join('\n'))) {
+    const now = latest.get(name);
+    if (now && perRow(now) && known.has(now)) better.push(text);
+  }
+  if (better.length === 0) return null;
+  return `-- The same privacy rules as before, checked once per query instead of once per row. Safe to run more than once.\n\n${better.join('\n\n')}\n`;
 }
 
 /**
@@ -211,8 +252,22 @@ export async function updateApp(opts, deps = {}) {
       report.migrations.push(target);
     }
 
+    const texts = [];
+    for (const name of await migrationNames()) texts.push(await readText(full(copy, `supabase/migrations/${name}`)));
+    const policySources = POLICY_FILES.map((f) => `template/supabase/migrations/${f}`);
+    const faster = fasterPolicies(texts, policySources.map((f) => wantedFiles.get(f) ?? ''), policySources.flatMap((f) => pastOf(f, f).map((v) => v.text)));
+    if (faster) {
+      const number = Math.max(0, ...(await migrationNames()).map((n) => Number(n.slice(0, 4)))) + 1;
+      const target = `supabase/migrations/${String(number).padStart(4, '0')}_faster_policies.sql`;
+      await put(copy, target, faster);
+      report.migrations.push(target);
+    }
+
     // 2. The template.
-    const special = new Set(['package.json', 'package-lock.json', 'supabase/isolation.json']);
+    const design = await readText(full(copy, 'DESIGN.md'));
+    const marked = design === null ? null : markDesignPart(design);
+    if (marked !== null && marked !== design) await put(copy, 'DESIGN.md', marked);
+    const special = new Set([...(marked === null ? [] : ['DESIGN.md']), 'package.json', 'package-lock.json', 'supabase/isolation.json']);
     for (const [source, text] of wantedFiles) {
       if (!source.startsWith('template/')) continue;
       const rel = source.slice('template/'.length);
@@ -303,8 +358,9 @@ export async function updateApp(opts, deps = {}) {
       const current = JSON.parse(await readText(full(copy, 'package.json')));
       const wanted = JSON.parse(render(wantedFiles.get('template/package.json'), 'package.json'));
       const past = pastOf('template/package.json', 'package.json').map((v) => ({ ...v, json: JSON.parse(v.text) }));
-      // The version the app started from: the one with the most packages in common.
-      const common = (v) => ['dependencies', 'devDependencies'].reduce((n, part) => n + Object.entries(v.json[part] ?? {}).filter(([k, x]) => current[part]?.[k] === x).length, 0);
+      // The version the app started from: the one with the most packages and scripts in common.
+      // Something it had and the app does not counts against it, or new scripts would look like ones the owner deleted.
+      const common = (v) => ['dependencies', 'devDependencies', 'scripts'].reduce((n, part) => n + Object.entries(v.json[part] ?? {}).reduce((m, [k, x]) => m + (current[part]?.[k] === x ? 1 : k in (current[part] ?? {}) ? 0 : -1), 0), 0);
       const base = past.sort((a, b) => common(b) - common(a))[0]?.json ?? {};
       let changed = false;
       for (const part of PACKAGE_PARTS) {

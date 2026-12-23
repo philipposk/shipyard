@@ -38,7 +38,8 @@ export async function GET(request: Request) {
 
   const code = searchParams.get("code");
   if (code) {
-    // Only the sign-up confirmation comes back here with a code (Google uses /auth/callback).
+    // Only a sign-up confirmation or Supabase's own reset email comes back here with a code (Google uses /auth/callback).
+    // Both end on choosing a new password.
     const supabase = await createSupabaseServer({ slow: true });
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) return startWithNewPassword(supabase, origin);

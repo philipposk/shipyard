@@ -373,10 +373,20 @@ export function findProblems(sql, isolation = []) {
   // 5. Policies run their condition once per row. A bare auth.uid() / auth.jwt() or a function called with a column
   //    (has_access(library_id)) runs again for every row: thousands of rows means seconds per query. Wrap auth calls
   //    in a subselect, and check membership as  col in (select public.my_allowed_ids())  so Postgres runs it once.
-  for (const st of sts) {
-    const policy = new RegExp(`^(?:create|alter)\\s+policy\\s+${NAME}\\s+on\\s+`, "i").exec(st);
+  //    A policy that a later migration makes again (a file that has run is never edited) is judged by the last one.
+  const policyOn = (st, verb) => {
+    const m = new RegExp(`^${verb}\\s+policy\\s+${NAME}\\s+on\\s+(?:only\\s+)?([\\w".]+)`, "i").exec(st);
+    return m && { name: m[1] ?? m[2], table: m[3].replace(/"/g, "").toLowerCase() };
+  };
+  for (const [at, st] of sts.entries()) {
+    const policy = policyOn(st, "(?:create|alter)");
     if (!policy) continue;
-    const name = policy[1] ?? policy[2];
+    const { name } = policy;
+    const madeAgain = sts.slice(at + 1).some((later) => {
+      const p = policyOn(later, "create");
+      return p && p.name === name && p.table === policy.table;
+    });
+    if (madeAgain) continue;
     const cond = st.replace(/"(?:[^"]|"")*"/g, '"x"').split(/\s+(?:using|with\s+check)\b/i).slice(1).join(" ");
     for (const m of cond.matchAll(/\bauth\s*\.\s*(uid|jwt|role|email)\s*\(\s*\)/gi)) {
       const before = cond.slice(0, m.index).replace(/\s+/g, " ").trimEnd().toLowerCase();

@@ -240,6 +240,16 @@ test("tables and buckets that deleting an account would miss are named", () => {
   assert.deepEqual(deletionGaps(GOOD_TABLE, iso("notes"), listed), []);
 });
 
+test("a slow policy that a later migration makes again is judged by the last one", () => {
+  const rule = (test, table = "notes") => ` drop policy if exists "mine" on public.${table}; create policy "mine" on public.${table} for select to authenticated using (${test});`;
+  const slow = rule("user_id = auth.uid()");
+  const fast = rule("user_id = (select auth.uid())");
+  const p = (sql) => findProblems(`${GOOD_TABLE}${sql}`, iso("notes")).join();
+  assert.equal(p(slow + fast), "");
+  assert.match(p(fast + slow), /once per row/);
+  assert.match(p(slow + rule("user_id = (select auth.uid())", "other")), /"mine" calls auth\.uid\(\) once per row/);
+});
+
 test("a grant that opens every profile column is flagged, named columns are not", () => {
   const p = (grant) => findProblems(grant, []).join();
   assert.match(p("grant update on public.profiles to authenticated;"), /is_admin included/);
