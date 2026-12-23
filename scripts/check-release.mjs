@@ -46,7 +46,8 @@ for (const d of skills) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(d.name) || d.name.length > 64) problems.push(`skills/${d.name}: name must be lowercase letters, digits and single hyphens, at most 64 characters`);
   let desc = fm[1].match(/^description:\s*(.+)$/m)?.[1].trim() ?? '';
   if (desc.startsWith('"')) { try { desc = JSON.parse(desc); } catch { problems.push(`skills/${d.name}/SKILL.md description is not a valid quoted string`); } }
-  if (desc.length > 1024) problems.push(`skills/${d.name}/SKILL.md description is ${desc.length} characters (the limit is 1024)`);
+  // Every session loads all descriptions, and Claude Code drops some when they take over 1% of its memory.
+  if (desc.length > 300) problems.push(`skills/${d.name}/SKILL.md description is ${desc.length} characters (keep it at 300 or less)`);
   if (!readFileSync(file, 'utf8').includes('INSTALL.md')) problems.push(`skills/${d.name}/SKILL.md does not point a standalone install at INSTALL.md`);
 }
 

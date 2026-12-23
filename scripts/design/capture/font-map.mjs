@@ -95,10 +95,9 @@ const HINTS = [
 /** "Inter Variable", "Inter var", "inter-variable" -> "inter" */
 const clean = (name) => name.toLowerCase().replace(/\s+/g, ' ').replace(/[-_ ](variable|var|vf|text|display|pro|std)(\s|$)/g, '$2').replace(/\s*variable$/, '').trim();
 
-// Font names come from other people's websites: only plain names are ever repeated in a message.
-const SAFE_NAME = /^[A-Za-z0-9 ._-]{1,40}$/;
-const shown = (name) => (SAFE_NAME.test(name) ? name : 'that font');
-const siteFontOf = (name) => (SAFE_NAME.test(name) ? name : 'an unknown font');
+// Font names come from other people's websites and can hold any sentence, so a name is only repeated when it is one
+// from the lists here, never one we do not know.
+const UNKNOWN_FONT = 'an unknown font';
 
 /** Split a CSS font-family value into plain names ("Inter", "system-ui", ...). */
 export function parseFontStack(stack) {
@@ -154,11 +153,11 @@ export function mapFontStack(stack) {
     }
     if (!firstNamed) firstNamed = raw;
     const exact = exactAllowed(raw);
-    if (exact) return { font: exact, match: 'exact', kind: null, siteFont: siteFontOf(raw), why: `${shown(raw)} is available, so it is used as it is.` };
+    if (exact) return { font: exact, match: 'exact', kind: null, siteFont: raw, why: `${raw} is available, so it is used as it is.` };
     const known = TABLE.get(key) ?? TABLE.get(raw.toLowerCase());
     if (known) {
-      if (known.kind === 'system') return { font: SYSTEM_FONT, match: 'device', kind: 'system', siteFont: siteFontOf(raw), why: `${shown(raw)} is a device font, so the device font is used.` };
-      return { font: known.font, match: 'similar', kind: known.kind, siteFont: siteFontOf(raw), why: `${shown(raw)} looks like ${FONT_KINDS[known.kind]}; ${known.font === SYSTEM_FONT ? 'the device font' : known.font} is the nearest free font.` };
+      if (known.kind === 'system') return { font: SYSTEM_FONT, match: 'device', kind: 'system', siteFont: raw, why: `${raw} is a device font, so the device font is used.` };
+      return { font: known.font, match: 'similar', kind: known.kind, siteFont: raw, why: `${raw} looks like ${FONT_KINDS[known.kind]}; ${known.font === SYSTEM_FONT ? 'the device font' : known.font} is the nearest free font.` };
     }
   }
   // names we do not know: judge by the words in them, then by the generic family
@@ -167,12 +166,12 @@ export function mapFontStack(stack) {
     for (const [re, kind] of HINTS) {
       if (!re.test(lower)) continue;
       const k = kind ?? (/sans/.test(lower) ? 'grotesk' : 'serif');
-      return { font: KIND_TO_FONT[k], match: 'guess', kind: k, siteFont: siteFontOf(firstNamed), why: `I do not know ${shown(firstNamed)}, but its name suggests ${FONT_KINDS[k]}; ${KIND_TO_FONT[k] === SYSTEM_FONT ? 'the device font' : KIND_TO_FONT[k]} is the nearest free font.` };
+      return { font: KIND_TO_FONT[k], match: 'guess', kind: k, siteFont: UNKNOWN_FONT, why: `I do not know the site's font, but its name suggests ${FONT_KINDS[k]}; ${KIND_TO_FONT[k] === SYSTEM_FONT ? 'the device font' : KIND_TO_FONT[k]} is the nearest free font.` };
     }
-    if (generic === 'serif') return { font: KIND_TO_FONT.serif, match: 'generic', kind: 'serif', siteFont: siteFontOf(firstNamed), why: `I do not know ${shown(firstNamed)}; the site says it is a serif, so ${KIND_TO_FONT.serif} is used.` };
-    if (generic === 'mono') return { font: SYSTEM_FONT, match: 'generic', kind: 'mono', siteFont: siteFontOf(firstNamed), why: `I do not know ${shown(firstNamed)}; it is a code font, so the device font is used.` };
-    if (generic === 'rounded') return { font: KIND_TO_FONT.rounded, match: 'generic', kind: 'rounded', siteFont: siteFontOf(firstNamed), why: `I do not know ${shown(firstNamed)}; it is a rounded font, so ${KIND_TO_FONT.rounded} is used.` };
-    return { font: KIND_TO_FONT.grotesk, match: 'guess', kind: 'grotesk', siteFont: siteFontOf(firstNamed), why: `I do not know ${shown(firstNamed)}, so ${KIND_TO_FONT.grotesk} is used as a clean, neutral stand-in.` };
+    if (generic === 'serif') return { font: KIND_TO_FONT.serif, match: 'generic', kind: 'serif', siteFont: UNKNOWN_FONT, why: `I do not know the site's font; the site says it is a serif, so ${KIND_TO_FONT.serif} is used.` };
+    if (generic === 'mono') return { font: SYSTEM_FONT, match: 'generic', kind: 'mono', siteFont: UNKNOWN_FONT, why: `I do not know the site's font; it is a code font, so the device font is used.` };
+    if (generic === 'rounded') return { font: KIND_TO_FONT.rounded, match: 'generic', kind: 'rounded', siteFont: UNKNOWN_FONT, why: `I do not know the site's font; it is a rounded font, so ${KIND_TO_FONT.rounded} is used.` };
+    return { font: KIND_TO_FONT.grotesk, match: 'guess', kind: 'grotesk', siteFont: UNKNOWN_FONT, why: `I do not know the site's font, so ${KIND_TO_FONT.grotesk} is used as a clean, neutral stand-in.` };
   }
   if (generic === 'serif') return { font: KIND_TO_FONT.serif, match: 'generic', kind: 'serif', siteFont: null, why: `The site uses the device serif font, so ${KIND_TO_FONT.serif} is used.` };
   return { font: SYSTEM_FONT, match: 'device', kind: 'system', siteFont: null, why: 'The site uses the device font, so the device font is used.' };

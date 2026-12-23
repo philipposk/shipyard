@@ -81,11 +81,31 @@ p{color:#9fb0c8}
 </style></head><body><main><h1>Build faster</h1><p>${lorem}</p><a class="btn" href="#go">Start</a></main></body></html>`,
 };
 
+// A shop with a cookie notice whose button is not the shop's colour.
+PAGES['/cookies'] = PAGES['/'].replace('</body>', `<div style="position:fixed;left:0;right:0;bottom:0;background:#300020;color:#fff;padding:20px">
+We use cookies to make this site work.<button style="background:#ff00aa;color:#fff;border:0;border-radius:0;padding:16px 60px;font-size:18px">Accept all</button>
+<button style="background:#ff00aa;color:#fff;border:0;border-radius:0;padding:16px 60px;font-size:18px">Settings</button></div></body>`);
+
+// A page whose script never lets go of the browser.
+PAGES['/busy'] = '<!doctype html><html><head><title>Busy</title></head><body><h1>Busy</h1><script>addEventListener("load", () => setTimeout(() => { for (;;); }, 50))</script></body></html>';
+
+/** Addresses that open a file instead of a page: [content type, extra headers]. */
+const FILES = {
+  '/data.json': ['application/json', {}],
+  '/app.zip': ['application/zip', { 'content-disposition': 'attachment; filename="app.zip"' }],
+};
+
 /** Starts the fixture site on a free local port. Returns { origin, close }. */
 export function startFixtureServer() {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost');
+      const file = FILES[url.pathname];
+      if (file) {
+        res.writeHead(200, { 'content-type': file[0], ...file[1] });
+        res.end('{"a":1}');
+        return;
+      }
       const body = PAGES[url.pathname];
       if (!body) {
         res.writeHead(404, { 'content-type': 'text/plain' });

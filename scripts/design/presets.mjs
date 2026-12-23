@@ -95,11 +95,29 @@ export async function loadPreset(id, { custom = true } = {}) {
   throw new LookError(`There is no look called "${id}". Available: ${known.join(', ')}.`);
 }
 
+/** Drafts get names like "site-blue-soft", so two looks can share one. The older one stays, under its name plus a number. */
+async function keepReplacedLook(file, tokens) {
+  const before = await readFile(file, 'utf8').catch(() => null);
+  if (before === null || before === `${JSON.stringify(tokens, null, 2)}\n`) return;
+  const taken = await idsIn(CUSTOM_LOOKS_DIR);
+  let n = 2;
+  const next = () => `${tokens.id.slice(0, 37)}-${n}`;
+  while (taken.includes(next())) n++;
+  let older;
+  try {
+    older = { ...JSON.parse(before), id: next() };
+  } catch {
+    return; // damaged: nothing to keep
+  }
+  await writeFile(path.join(CUSTOM_LOOKS_DIR, `${older.id}.tokens.json`), `${JSON.stringify(older, null, 2)}\n`, { flag: 'wx' });
+}
+
 /** Save a look so it can be used for later apps (`apply-design --preset <id>`). */
 export async function saveCustomLook(tokens) {
   if (!isValidId(tokens?.id)) throw new LookError('This look has no valid id, so it cannot be saved.');
   await mkdir(CUSTOM_LOOKS_DIR, { recursive: true, mode: 0o700 });
   const file = path.join(CUSTOM_LOOKS_DIR, `${tokens.id}.tokens.json`);
+  await keepReplacedLook(file, tokens);
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     await writeFile(tmp, `${JSON.stringify(tokens, null, 2)}\n`);

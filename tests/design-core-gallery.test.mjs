@@ -29,7 +29,7 @@ test('gallery: one card per preset with a phone and a computer picture, light an
   assert.equal((html.match(/class="rep rep-phone"/g) ?? []).length, 8);
   assert.equal((html.match(/class="rep rep-desktop"/g) ?? []).length, 8);
   for (const t of looks) {
-    assert.ok(html.includes(`data-copy="Shipyard: use the ${t.name} look"`), t.name);
+    assert.ok(html.includes(`data-copy="Shipyard: use the ${t.name} look, with its menu (`), t.name);
     assert.ok(html.includes(`.lk-${t.id}[data-view="light"]{`) && html.includes(`.lk-${t.id}[data-view="dark"]{`), t.id);
     assert.ok(html.includes(t.light.accent) && html.includes(t.dark.accent), t.id);
     assert.ok(html.includes(t.goodFor), t.id);
@@ -50,7 +50,7 @@ test('gallery pictures show each look\'s own menu, homepage, cards, buttons, hea
   // menu: sidebar and top links only on the computer picture; phones always have the tab bar
   assert.ok(desk('clean-mono').includes('class="sb-side"') && !desk('clean-mono').includes('class="tabbar"'));
   assert.ok(desk('editorial').includes('class="hdr-links"') && !desk('editorial').includes('class="tabbar"'));
-  assert.ok(desk('warm-friendly').includes('class="tabbar"') && !desk('warm-friendly').includes('class="hdr-links"'));
+  assert.ok(desk('warm-friendly').includes('class="rail"') && !desk('warm-friendly').includes('class="tabbar"') && !desk('warm-friendly').includes('class="hdr-links"'));
   for (const id of Object.keys(looks)) assert.ok(phone(id).includes('class="tabbar"'), id);
   // homepage pattern
   const homes = { 'calm-blue': 'home-focus', 'clean-mono': 'home-cards', editorial: 'home-editorial', 'fresh-green': 'home-split', playful: 'home-list' };
@@ -78,7 +78,7 @@ test('gallery pictures show each look\'s own menu, homepage, cards, buttons, hea
 test('gallery: with an app name the sentence and title name it, and the current look is marked', async () => {
   const looks = await listPresets();
   const html = renderGalleryHtml({ looks, appName: 'Recipe Box', current: 'editorial' });
-  assert.match(html, /data-copy="Shipyard: use the Warm and friendly look for Recipe Box"/);
+  assert.match(html, /data-copy="Shipyard: use the Warm and friendly look for Recipe Box, with its menu \(/);
   assert.match(html, /<h1>Pick a look for Recipe Box<\/h1>/);
   assert.equal((html.match(/class="pill">In use</g) ?? []).length, 1);
 });
@@ -144,7 +144,7 @@ test('gallery: saved looks appear in their own group and cannot shadow a built-i
   const dupe = { ...looks[1], name: 'Fake clean mono' };
   const html = renderGalleryHtml({ looks, saved: [mine, dupe] });
   assert.match(html, /Looks you saved/);
-  assert.match(html, /data-copy="Shipyard: use the My look look"/);
+  assert.match(html, /data-copy="Shipyard: use the My look look, with its menu \(/);
   assert.ok(!html.includes('Fake clean mono'));
   assert.equal((html.match(/<article class="look /g) ?? []).length, 9);
 });
@@ -168,7 +168,7 @@ test('gallery script: writes the file privately, honours --no-open and --app, ex
   assert.equal(withApp.status, 0);
   const html = await readFile(out.path, 'utf8');
   assert.match(html, /Pick a look for My &lt;App&gt;/);
-  assert.match(html, /look for My &lt;App&gt;"/);
+  assert.match(html, /look for My &lt;App&gt;, with its menu \(/);
   assert.equal((html.match(/class="pill">In use</g) ?? []).length, 1);
 
   assert.equal(run('--app', path.join(tmp, 'missing'), '--no-open').status, 1);

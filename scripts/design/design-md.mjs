@@ -17,6 +17,23 @@ const SOURCES = {
   custom: () => 'A custom look.',
 };
 
+export const DESIGN_MD_START = '<!-- shipyard:design:start (written by the design step) -->';
+export const DESIGN_MD_END = '<!-- shipyard:design:end -->';
+
+/** The written part of a DESIGN.md, or null when the file has no pair of markers. */
+export function designMdPart(text) {
+  const s = String(text ?? '').replace(/\r\n/g, '\n');
+  const from = s.indexOf(DESIGN_MD_START);
+  const to = s.indexOf(DESIGN_MD_END);
+  return from === -1 || to < from ? null : s.slice(from, to + DESIGN_MD_END.length);
+}
+
+/** Put the new written part in the file and leave everything around it. Null when the file has no pair of markers. */
+export function mergeDesignMd(before, next) {
+  const old = designMdPart(before);
+  return old === null ? null : String(before).replace(/\r\n/g, '\n').replace(old, () => designMdPart(next));
+}
+
 /**
  * renderDesignMd(tokens, { appName, source, date })
  * `date` is "YYYY-MM-DD"; pass null to leave the date out (used for the template's own copy).
@@ -35,6 +52,8 @@ export function renderDesignMd(input, { appName = 'This app', source = 'preset',
   const defaultWord = t.defaultTheme === 'dark' ? 'Dark' : 'Light';
   const otherWord = t.defaultTheme === 'dark' ? 'light' : 'dark';
   return `# ${appName} design
+
+${DESIGN_MD_START}
 
 ## Look
 
@@ -85,7 +104,12 @@ Depth: ${t.shadow === 'none' ? 'no shadows, only thin lines' : t.shadow === 'cri
 ## Source
 
 ${sourceLine}${date ? ` Applied ${date}.` : ''}
-Change it with \`/shipyard:design\`. That rewrites this file, the colour block in \`globals.css\`, \`src/lib/theme.ts\` and \`src/lib/fonts.ts\` together, so edit through the design step, not by hand.
+Change it with \`/shipyard:design\`. That rewrites this part of the file, the colour block in \`globals.css\`, \`src/lib/theme.ts\` and \`src/lib/fonts.ts\` together, so edit through the design step, not by hand.
+${DESIGN_MD_END}
+
+## Notes for this app
+
+Write this app's own design rules here. A new look replaces only the part above this heading.
 `;
 }
 

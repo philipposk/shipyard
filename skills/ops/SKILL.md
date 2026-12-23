@@ -1,6 +1,6 @@
 ---
 name: ops
-description: "Keep a live app healthy: error alerts and a logs page, scheduled health checks, code review on every pull request, auto-merge for small safe changes, backups, and how problems get fixed. Use for \"errors\", \"logs\", \"monitoring\", \"health check\", \"alerts\", \"code review\", \"auto-merge\", \"backup\", \"self-healing\", or \"/shipyard:ops\". No .shipyard-app.json: do the asked monitoring task with the app's own tools, and offer the full upgrade separately."
+description: "Keep a live app healthy: error alerts, health checks, code review on pull requests, safe auto-merge, backups, updates of older apps. Use for \"errors\", \"logs\", \"monitoring\", \"health check\", \"alerts\", \"auto-merge\", \"backup\", \"restore\", \"update my app\"."
 ---
 
 # Shipyard ops

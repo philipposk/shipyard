@@ -202,6 +202,10 @@ test('--low-memory renders one frame at a time with a smaller cache; out of room
     const full = fakeRun(async (cmd) => (cmd === 'node' ? { code: 1, stderr: 'Error: Could not extract frame from compositor. disk space is low' } : {}));
     const r = await main({ _: [app.dir, 'launch:light'], json: true }, { run: full, which: whichAll, ...SAFE });
     assert.match(r.renders[0].error, /ran out of memory or disk space[\s\S]*--low-memory/);
+
+    const offline = fakeRun(async (cmd) => (cmd === 'node' ? { code: 1, stderr: 'TypeError: Failed to fetch\nhttps://fonts.gstatic.com/s/inter.woff2 net::ERR_CONNECTION_RESET' } : {}));
+    const f = await main({ _: [app.dir, 'launch:light'], json: true }, { run: offline, which: whichAll, ...SAFE });
+    assert.match(f.renders[0].error, /could not load its fonts/);
   } finally {
     await removeDir(app.parent);
   }

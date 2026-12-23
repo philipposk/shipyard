@@ -1,6 +1,6 @@
 ---
 name: new-skill
-description: Build your own skill or plugin for coding agents, or add one to Shipyard. Interviews you for a spec, pushes back on weak ideas, reads your codebase and agent chats, recommends building on Shipyard or from scratch, then scaffolds SKILL.md, tests, plugin manifests and publishing notes. Use for "new skill", "make a skill", "build a plugin", "my own plugin", "turn this into a skill", "add a skill to Shipyard", "publish my skill", or "/shipyard:new-skill".
+description: "Build your own skill or plugin for coding agents, or add one to Shipyard: spec, files, tests, publishing notes. Use for \"new skill\", \"make a skill\", \"build a plugin\", \"turn this into a skill\", \"publish my skill\"."
 ---
 
 # Shipyard new skill

@@ -6,6 +6,39 @@ const DARK_QUERY = '(prefers-color-scheme: dark)';
 const LIGHT_QUERY = '(prefers-color-scheme: light)';
 const TILE_RX_SHARE = 112 / 512;
 
+// The drawing becomes public/icon.svg and is opened in a browser here, so only plain shapes are allowed in it.
+const LOGO_TAGS = new Set([
+  'svg', 'g', 'defs', 'title', 'desc', 'metadata', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path',
+  'clippath', 'mask', 'pattern', 'symbol', 'use', 'marker', 'lineargradient', 'radialgradient', 'stop',
+  'filter', 'fegaussianblur', 'feoffset', 'femerge', 'femergenode', 'feflood', 'fecomposite', 'feblend', 'fecolormatrix', 'fedropshadow',
+]);
+const ATTRIBUTE_RE = /([^\s=/>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g;
+
+/** Tags and attributes that do not belong in a drawing: anything that runs, loads or links. */
+function unsafeParts(svg, label) {
+  const problems = [];
+  const body = svg.replace(/^\uFEFF/, '').replace(/<\?xml[^>]*\?>/gi, '').replace(/<!--[\s\S]*?-->/g, '');
+  // a browser also ends a comment at --!>, <!--> and <!--->
+  if (/<!|<\?/.test(body) || /--!>|<!---?>/.test(svg)) problems.push(`${label} has more than shapes in it (a DOCTYPE, CDATA or an unfinished comment). Save it as plain SVG.`);
+  for (const m of body.matchAll(/<\/?([A-Za-z][\w:.-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>?/g)) {
+    const tag = m[1].toLowerCase();
+    if (tag === 'script') problems.push(`${label} contains a script, which icons must not have.`);
+    else if (tag === 'image') problems.push(`${label} links to another file. Draw everything inside it.`);
+    else if (tag === 'text' || tag === 'tspan' || tag === 'textpath') problems.push(`${label} uses text, which depends on the fonts of each device. Draw the shapes instead.`);
+    else if (!LOGO_TAGS.has(tag)) problems.push(`${label} uses <${m[1].slice(0, 30)}>, which a logo does not need. Use shapes with fill and stroke.`);
+    for (const a of m[2].matchAll(ATTRIBUTE_RE)) {
+      const name = a[1].toLowerCase();
+      const value = (a[2] ?? '').replace(/^["']|["']$/g, '').trim();
+      if (name.startsWith('on')) problems.push(`${label} contains a script, which icons must not have.`);
+      else if ((name === 'src' || /(^|:)href$/.test(name)) && !value.startsWith('#')) problems.push(`${label} links to another file. Draw everything inside it.`);
+      else if (!name.startsWith('xmlns') && (/[\\&]|@import/i.test(value) || [...value.matchAll(/url\(\s*["']?\s*(.?)/gi)].some((u) => u[1] !== '#'))) {
+        problems.push(`${label} links to another file in its ${a[1].slice(0, 30)} setting. Draw everything inside it.`);
+      }
+    }
+  }
+  return problems;
+}
+
 /** Problems with one drawing, in plain words. Empty when it can be used. */
 export function logoProblems(text, label = 'logo') {
   const svg = String(text ?? '');
@@ -14,10 +47,8 @@ export function logoProblems(text, label = 'logo') {
   const box = /viewBox="\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*"/i.exec(svg);
   if (!box) problems.push(`${label} needs a viewBox such as 0 0 512 512.`);
   else if (box[1] !== box[2]) problems.push(`${label} must be square (its viewBox is ${box[1]} by ${box[2]}).`);
-  if (/<script[\s>]|\son[a-z]+\s*=/i.test(svg)) problems.push(`${label} contains a script, which icons must not have.`);
-  if (/(?:href|src)\s*=\s*"(?!#)/i.test(svg)) problems.push(`${label} links to another file. Draw everything inside it.`);
-  if (/<text[\s>]/i.test(svg)) problems.push(`${label} uses text, which depends on the fonts of each device. Draw the shapes instead.`);
-  return problems;
+  problems.push(...unsafeParts(svg, label));
+  return [...new Set(problems)];
 }
 
 function viewBoxSize(svg) {
@@ -31,26 +62,29 @@ function innerOf(svg) {
 /** Ids get a prefix so two drawings can live in one file. */
 export function prefixIds(inner, prefix) {
   return inner
-    .replace(/\bid="([^"]+)"/g, (_, id) => `id="${prefix}${id}"`)
-    .replace(/url\(#([^)]+)\)/g, (_, id) => `url(#${prefix}${id})`)
-    .replace(/href="#([^"]+)"/g, (_, id) => `href="#${prefix}${id}"`);
+    .replace(/(\s)id=(["'])([^"']+)\2/g, (_, space, _q, id) => `${space}id="${prefix}${id}"`)
+    .replace(/url\(\s*["']?#([^)"']+)["']?\s*\)/g, (_, id) => `url(#${prefix}${id.trim()})`)
+    .replace(/href=(["'])#([^"']+)\1/g, (_, _q, id) => `href="#${prefix}${id}"`);
 }
 
-function nested(svg, cls, size) {
+function nested(svg, cls, size, prefix = `${cls}-`) {
   const box = viewBoxSize(svg);
-  return `<svg class="${cls}" x="0" y="0" width="${size}" height="${size}" viewBox="0 0 ${box} ${box}">${prefixIds(innerOf(svg), `${cls}-`)}</svg>`;
+  return `<svg class="${cls}" x="0" y="0" width="${size}" height="${size}" viewBox="0 0 ${box} ${box}">${prefixIds(innerOf(svg), prefix)}</svg>`;
 }
 
 /** One drawing with its full square kept (for maskable and iPhone icons, where the system cuts the corners). */
-export function squareSvg(svg, size = 512) {
+export function squareSvg(svg, size = 512, prefix = '') {
   const box = viewBoxSize(svg);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${box} ${box}">${innerOf(svg)}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${box} ${box}">${prefix ? prefixIds(innerOf(svg), prefix) : innerOf(svg)}</svg>`;
 }
 
-/** One drawing with rounded corners (for browser tabs and plain icons). */
-export function roundedSvg(svg, size = 512) {
+/**
+ * One drawing with rounded corners (for browser tabs and plain icons).
+ * On a page with several of them each needs its own `id`: a browser uses the first shape with an id for all of them.
+ */
+export function roundedSvg(svg, size = 512, id = 'tile') {
   const rx = size * TILE_RX_SHARE;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><defs><clipPath id="tile"><rect width="${size}" height="${size}" rx="${rx}"/></clipPath></defs><g clip-path="url(#tile)">${nested(svg, 'a', size)}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><defs><clipPath id="${id}"><rect width="${size}" height="${size}" rx="${rx}"/></clipPath></defs><g clip-path="url(#${id})">${nested(svg, 'a', size, `${id}-a-`)}</g></svg>`;
 }
 
 /** The icon.svg browsers use: both drawings in one file, and the device setting picks which one shows. */
@@ -149,13 +183,15 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 /** The page to review a logo on: both modes, sizes down to 16 pixels, a browser tab, and a phone's circle cut. */
 export function logoSheetPage({ light, dark, name = 'App' }) {
+  let count = 0;
+  const mark = (art, size) => roundedSvg(art, size, `mark${++count}`);
   const cell = (art, mode, page, ink, chrome) => {
-    const icon = (size) => `<span style="width:${size}px;height:${size}px">${roundedSvg(art, size)}</span>`;
+    const icon = (size) => `<span style="width:${size}px;height:${size}px">${mark(art, size)}</span>`;
     return `<div class="cell" style="background:${page};color:${ink}">
-<div class="big">${roundedSvg(art, 220)}</div>
+<div class="big">${mark(art, 220)}</div>
 <div class="side"><div class="sizes">${[96, 64, 48, 32, 16].map(icon).join('')}</div>
 <div class="tab" style="background:${chrome}">${icon(16)}<b>${esc(name)}</b></div>
-<div class="circle">${squareSvg(art, 96)}</div></div>
+<div class="circle">${squareSvg(art, 96, `mark${++count}-`)}</div></div>
 <small>${mode}</small></div>`;
   };
   return `<!doctype html><html><head><meta charset="utf-8"><style>

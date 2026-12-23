@@ -160,8 +160,21 @@ export function extractPageData(options) {
   }
   const headings = { h1: headingInfo('h1'), h2: headingInfo('h2'), h3: headingInfo('h3') };
 
+  // ---- cookie and consent notices: their buttons are not the site's style ----
+  const consent = [];
+  const hint = ['cookie', 'consent', 'gdpr', 'onetrust', 'usercentrics', 'didomi']
+    .flatMap((w) => ['id', 'class', 'aria-label', 'data-testid'].map((a) => `[${a}*="${w}" i]`)).join(',');
+  const wholePage = (el) => Boolean(el.querySelector('main, h1')) || el === document.body;
+  for (const el of document.body.querySelectorAll(hint)) if (!wholePage(el)) consent.push(el);
+  for (const el of document.body.querySelectorAll('dialog, [role="dialog"], [role="alertdialog"], div, section, aside, form, footer')) {
+    const st = styleOf(el);
+    const floats = st.position === 'fixed' || st.position === 'sticky' || /dialog/i.test(el.tagName + (el.getAttribute('role') || ''));
+    if (floats && !wholePage(el) && (el.textContent || '').length < 6000 && /\bcookies?\b|consent/i.test(el.textContent || '')) consent.push(el);
+  }
+  const inConsent = (el) => consent.some((c) => c.contains(el));
+
   // ---- walk the page once ----
-  const all = Array.from(document.body.querySelectorAll('*'));
+  const all = Array.from(document.body.querySelectorAll('*')).filter((el) => !inConsent(el));
   const limit = 5000;
   const bgAreas = new Map();
   const textAreas = new Map();

@@ -28,7 +28,7 @@ Live-checked on 8 Nov 2026. When a number here changes, update this file and the
 
 - **Touch targets: 44px baseline** (matches the shipped template's `.btn`, `template/DESIGN.md`, `design-md.mjs` and `template/AGENTS.md`; WCAG 2.5.8 Target Size (Minimum) is 24 CSS pixels at AA, and WCAG 2.5.5 Target Size (Enhanced) is 44 CSS pixels at AAA; Shipyard keeps 44 because the template's buttons are already 44). Exceptions: 24px hit area for small controls (checkboxes, calendar cells, `build-rules.md`); inputs stay at 16px.
 - **Helper models:** helpers get a smaller, cheaper model for mechanical work. Bounded exception (declared in `scripts/agents/header.md` and the shared working rules): the review skill's security areas (sign-in, data rules, live audio, AI costs, the database) take the strongest model.
-- **Design vs UX:** a look changes how things look; navigation is a separate setting. `apply-design` runs with `--keep-layout` unless the student asked for the look's own layout too.
+- **Design vs UX:** a look picked from the gallery or the directions page comes with the menu it was shown with. A look drawn from a screenshot, website or design file keeps the app's menu (`--keep-layout`). Changing only the menu is `set-layout`.
 - **Video order:** the product is registered in `products.json`/`products.ts` before the voice step (step 2), so a voiced script is never skipped.
 - **Video cleanup:** old renders are deleted, but the `--youtube` master is kept until the student uploads it.
 - **"live" wording:** an app on a `*.vercel.app` address is "deployed"; "live" means `/shipyard:launch` has put it on the student's own domain.

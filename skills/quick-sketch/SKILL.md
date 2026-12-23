@@ -1,6 +1,6 @@
 ---
 name: quick-sketch
-description: "When there are two or more ways a screen or feature could look or work, draw a cheap sketch of each, side by side, with one recommended, so the student picks by looking instead of reading. When a small change is easier to see than describe (ticking a to-do, a new background colour, a sheet opening), add a few frames and make a looping GIF. Seconds, not a mockup. Use for \"sketch it\", \"sketch the options\", \"show me the options\", \"which layout\", \"draw both\", \"quick sketch\", \"what would it look like\", \"/shipyard:quick-sketch\". Not for full mockups (use ux-redesign) or colours and fonts (use design)."
+description: "Draw two to four options side by side in seconds, one recommended, or a small change as a looping GIF, so the choice is made by looking. Use for \"sketch the options\", \"show me the options\", \"which layout\", \"draw both\", \"what would it look like\"."
 ---
 
 # Shipyard quick sketch

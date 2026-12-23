@@ -28,6 +28,13 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 - Desktop app: the Mac app is signed again after it is built (without that it does not open on Apple silicon), and the release job starts it once to prove it. Electron 45, and a reminder when it falls behind.
 - A script piped into `head` no longer crashes.
 - Automatic checks: a health check that stopped running or was switched off is reported, and updates wait 7 days (14 for big ones). An update that adds an install script waits for you.
+- Looks: a look you pick is applied as pictured, its menu included, and the script says when the menu changed. A file you changed by hand is kept aside before a new look replaces it, and your own notes in `DESIGN.md` stay. Error messages and main text are now checked for readability too, and `--fix` repairs them.
+- `theme-picker` is now part of `look-packs`, and its colours use the names your app really has. "Too dark" or "too purple" goes to `design`.
+- Logo: the review sheet draws every size right (small ones were cut off), and a drawing may only hold shapes. The share picture no longer cuts the tails of letters.
+- Look from a website: cookie notices no longer decide the colour, a page that never stops is given up in time, and unknown sites open with the browser's own protection on.
+- Video: a second video no longer replaces the first, each has its own captions, and a render without internet says so instead of blaming memory.
+- Ideas: an idea saved while others are being sent is kept, and none is filed twice.
+- Sketches warn when something does not fit, and moving sketches are sharp.
 - `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.
 
 ## What changed in 0.11.0

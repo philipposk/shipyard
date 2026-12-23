@@ -76,7 +76,8 @@ test('font map: a font we have never heard of is judged by its name, then by its
   const unknown = mapFontStack('"Blorpt Sans", sans-serif');
   assert.equal(unknown.font, 'Inter');
   assert.equal(unknown.match, 'guess');
-  assert.match(unknown.why, /do not know Blorpt Sans/);
+  assert.match(unknown.why, /do not know the site's font/);
+  assert.doesNotMatch(JSON.stringify(unknown), /Blorpt/, 'a name we do not know is never repeated');
 });
 
 test('font map: every result is always a font Shipyard allows', () => {

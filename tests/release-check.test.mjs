@@ -58,7 +58,7 @@ test('fails when a description is longer than the Agent Skills limit', () => {
     writeFileSync(f, readFileSync(f, 'utf8').replace(/^description: .*$/m, `description: ${'x'.repeat(1100)}`));
     const r = run({ SHIPYARD_ROOT: dir, TAG: '' });
     assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /limit is 1024/);
+    assert.match(r.stderr, /keep it at 300 or less/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -1,6 +1,6 @@
 ---
 name: review
-description: "Review, fix and ship a whole web app with many helper agents: one reviewer per area, a skeptic that tries to disprove every finding, fixes in waves that never touch the same file, a dead-code sweep, a second review of the fixes, a local production check, a live microphone test, and stacked pull requests under the 150-file review limit. Works on apps Shipyard made and on any other app. Use for \"review the whole app\", \"full audit\", \"check everything another agent added\", \"audit, fix and clean\", \"release check\", \"is my app ready to ship\", or \"/shipyard:review\"."
+description: "Review a whole app area by area, prove each finding, fix in waves and ship as small pull requests. Use for \"review the whole app\", \"full audit\", \"check everything another agent added\", \"audit, fix and clean\", \"is my app ready to ship\"."
 ---
 
 # Shipyard review

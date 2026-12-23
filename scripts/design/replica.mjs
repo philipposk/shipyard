@@ -92,6 +92,11 @@ export function replicaCss() {
 .rep[data-cards="elevated"] .card{border-color:transparent;box-shadow:var(--shadow)}
 .rep[data-cards="tinted"] .card{background:var(--accent-soft);border-color:transparent;box-shadow:none}
 
+.rep .rail{position:absolute;left:0;top:${U(56)};bottom:0;z-index:3;width:${U(88)};display:flex;flex-direction:column;gap:${U(4)};padding:${U(8)};background:var(--card);border-right:${HAIR} solid var(--line)}
+.rep .rail .tab{min-height:${U(64)};border-radius:var(--radius-sm)}
+.rep .rail .tab.on{background:var(--accent-soft)}
+.rep .shell-rail .app-header-in{max-width:none;padding-left:calc(${U(88)} + 2 * var(--pad-card));padding-right:calc(2 * var(--pad-card))}
+.rep .shell-rail .main{padding-left:calc(${U(88)} + 2 * var(--pad-card));padding-right:calc(2 * var(--pad-card))}
 .rep .btn{display:inline-flex;align-items:center;justify-content:center;gap:${U(8)};min-height:${U(44)};padding:0 ${U(18)};border:${HAIR} solid transparent;border-radius:var(--radius-sm);font-family:var(--lf-body);font-weight:600;font-size:${U(15)};white-space:nowrap}
 .rep .btn-primary{background:var(--accent);color:var(--accent-contrast)}
 .rep .btn-secondary{background:var(--card);color:var(--foreground);border-color:var(--line-strong)}
@@ -215,7 +220,8 @@ ${actions}
 
 /**
  * One picture of a look: kind "phone" or "desktop", with the look's own menu, header and homepage.
- * (A phone always has the tab bar; the menu style shows on the computer picture.)
+ * (A phone always has the tab bar; the menu style shows on the computer picture. There the tab bar of a
+ * phone-first app is a slim rail on the left, as in the template's globals.css from 1024 pixels wide.)
  */
 export function renderReplica(input, { appName = 'Your app', kind = 'phone' } = {}) {
   const t = withDefaults(input);
@@ -226,7 +232,8 @@ export function renderReplica(input, { appName = 'Your app', kind = 'phone' } = 
   const home = homeHtml(L.home, kind, name);
   const brand = `<span class="brand"><span class="mark">${esc(initial)}</span><span>${esc(name)}</span></span>`;
   const avatar = '<span class="avatar">SK</span>';
-  const tabs = `<nav class="tabbar" aria-hidden="true"><div class="tabbar-in">${NAV.map(([i, label], n) => `<span class="tab${n === 0 ? ' on' : ''}">${icon(i)}${label}</span>`).join('')}</div></nav>`;
+  const tabItems = NAV.map(([i, label], n) => `<span class="tab${n === 0 ? ' on' : ''}">${icon(i)}${label}</span>`).join('');
+  const tabs = `<nav class="tabbar" aria-hidden="true"><div class="tabbar-in">${tabItems}</div></nav>`;
   const links = `<span class="hdr-links">${NAV.map(([, label], n) => `<span class="hdr-link${n === 0 ? ' on' : ''}">${label}</span>`).join('')}</span>`;
   let body;
   if (kind === 'desktop' && L.nav === 'sidebar') {
@@ -239,7 +246,8 @@ export function renderReplica(input, { appName = 'Your app', kind = 'phone' } = 
     body = `<div class="shell"><header class="app-header"><div class="app-header-in">${centered ? `${links}${brand}${avatar}` : `${brand}${links}${avatar}`}</div></header><div class="main">${home}</div></div>`;
   } else {
     const row = L.header === 'centered' ? `<span></span>${brand}${avatar}` : `${brand}${avatar}`;
-    body = `<div class="shell"><header class="app-header"><div class="app-header-in">${row}</div></header><div class="main">${home}</div></div>${tabs}`;
+    const wide = kind === 'desktop';
+    body = `<div class="shell${wide ? ' shell-rail' : ''}"><header class="app-header"><div class="app-header-in">${row}</div></header><div class="main">${home}</div></div>${wide ? `<nav class="rail" aria-hidden="true">${tabItems}</nav>` : tabs}`;
   }
   return `<div class="rep rep-${kind}" ${attrs}>${body}</div>`;
 }

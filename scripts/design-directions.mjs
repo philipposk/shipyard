@@ -11,7 +11,7 @@ import { HOME_DIR, ensureHomeDir } from './lib/paths.mjs';
 import * as log from './lib/log.mjs';
 import { loadProfile } from './lib/profile.mjs';
 import { validateTokens, autoFix } from './design/validate.mjs';
-import { isObject, normalizeTokens, sharedDims, withDefaults } from './design/tokens.mjs';
+import { isObject, menuWords, normalizeTokens, sharedDims, withDefaults } from './design/tokens.mjs';
 import { hexToHsl } from './design/color.mjs';
 import { lookFacts } from './design/replica.mjs';
 import { homeContentWarning } from './design/home-content.mjs';
@@ -294,7 +294,7 @@ const script = (agent) => `
 const sha = (s) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`;
 
 /** The sentence the "Use direction" button copies. */
-export const directionSentence = (key, appName) => `Shipyard: use direction ${key.toUpperCase()}${appName ? ` for ${appName}` : ''}`;
+export const directionSentence = (key, appName, nav) => `Shipyard: use direction ${key.toUpperCase()}${appName ? ` for ${appName}` : ''}${menuWords(nav)}`;
 
 function pictures(d, kind, appName) {
   const t = d.tokens;
@@ -310,7 +310,7 @@ function card(d, appName) {
   const facts = lookFacts(t).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   const swatches = [t.light.background, t.light.accent, t.dark.background, t.dark.accent]
     .map((c) => `<span class="sw" role="img" aria-label="${esc(c)}" data-c="${esc(c)}"></span>`).join('');
-  const sentence = directionSentence(d.key, appName);
+  const sentence = directionSentence(d.key, appName, withDefaults(d.tokens).layout.nav);
   const seg = ['light', 'dark'].map((v) => `<button type="button" data-view-btn="${v}" aria-pressed="${v === dflt}">${v === 'light' ? 'Light' : 'Dark'}</button>`).join('');
   return `<article class="dir" data-view="${dflt}" aria-labelledby="dir-${d.key}">
 <div>

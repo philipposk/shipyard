@@ -1,6 +1,6 @@
 ---
 name: launch
-description: "Take an app from a free test address to a real product: own domain, real sign-up emails, privacy and terms pages, payments, an email list, phone and desktop apps, and a go-live check. Use for \"launch\", \"go live\", \"custom domain\", \"real emails\", \"privacy policy\", \"terms\", \"payments\", \"Stripe\", \"subscriptions\", \"newsletter\", \"app store\", \"play store\", \"publish to the app stores\", \"Capacitor\", \"TestFlight\", \"store screenshots\", \"desktop app\", \"Mac app\", \"Mac utility\", \"menu bar app\", \"iPhone companion\", \"notarize\", \"Mac App Store\", \"social media\", \"Instagram\", \"carousel\", \"post on X\", or \"/shipyard:launch\". If the folder has no .shipyard-app.json, do not stop: follow the new-app upgrade guide and do the full standard instead of the launch scripts."
+description: "Take an app from a test address to a real product: own domain, real sign-up emails, privacy and terms, payments, newsletter, phone and desktop apps, go-live check. Use for \"launch\", \"go live\", \"custom domain\", \"privacy policy\", \"Stripe\", \"app store\", \"Mac app\"."
 ---
 
 # Shipyard launch

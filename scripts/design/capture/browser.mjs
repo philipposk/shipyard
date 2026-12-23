@@ -39,7 +39,9 @@ export async function loadPlaywright(appDirInput) {
     const req = createRequire(path.join(appDir, 'package.json'));
     // Only the app's own copy counts. Node also looks in NODE_PATH and global folders, and a Playwright found
     // there is not one the app will have on another computer (or in CI).
-    if (!isInside(realpathSync(req.resolve('playwright')), realpathSync(appDir))) throw new Error('not the app\'s own');
+    // (Its node_modules may be a link to a folder kept elsewhere.)
+    const found = realpathSync(req.resolve('playwright'));
+    if (![appDir, path.join(appDir, 'node_modules')].some((dir) => isInside(found, realpathSync(dir)))) throw new Error('not the app\'s own');
     const mod = req('playwright');
     if (mod?.chromium) return mod;
   } catch {
@@ -111,9 +113,10 @@ const MISSING_RE = /Executable doesn't exist|playwright install|browserType\.lau
 /**
  * Start headless Chromium. If the exact build is not installed, try any Chromium already in the
  * Playwright cache. Throws a BrowserError with the one command the student needs otherwise.
+ * `sandbox: true` is for pages from the internet: Chromium's own sandbox, which Playwright leaves off.
  */
-export async function launchChromium(playwright, { roots = browserCacheRoots(), args = [] } = {}) {
-  const options = { headless: true, args };
+export async function launchChromium(playwright, { roots = browserCacheRoots(), args = [], sandbox = false } = {}) {
+  const options = { headless: true, args, ...(sandbox ? { chromiumSandbox: true } : {}) };
   let first;
   try {
     return await playwright.chromium.launch(options);
@@ -133,4 +136,16 @@ export async function launchChromium(playwright, { roots = browserCacheRoots(), 
     throw new BrowserError('The Chromium browser is not installed yet. Run this once in your app folder: npx playwright install chromium', 'no-chromium');
   }
   throw new BrowserError(`The browser would not start: ${String(first?.message ?? first).split('\n')[0].slice(0, 200)}`, 'launch');
+}
+
+/**
+ * Start a browser for a page from the internet, with Chromium's sandbox on. Some systems refuse it (a container, a Linux
+ * with user namespaces off): then it starts without, and `sandboxed` is false so the caller can say so.
+ */
+export async function launchForInternet(playwright, options = {}) {
+  try {
+    return { browser: await launchChromium(playwright, { ...options, sandbox: true }), sandboxed: true };
+  } catch {
+    return { browser: await launchChromium(playwright, options), sandboxed: false };
+  }
 }

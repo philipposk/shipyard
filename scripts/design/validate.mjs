@@ -12,6 +12,8 @@ const RULES = [
   ['muted', 'card', 4.5, 'the grey text on cards'],
   ['accentContrast', 'accent', 4.5, 'the text on accent buttons'],
   ['dangerContrast', 'danger', 4.5, 'the text on error buttons'],
+  ['danger', 'background', 4.5, 'error messages on the page background'],
+  ['danger', 'card', 4.5, 'error messages on cards'],
   ['accent', 'background', 3, 'the accent colour against the page background'],
   ['accent', 'card', 3, 'the accent colour against cards'],
   ['focus', 'background', 3, 'the keyboard focus outline'],
@@ -285,6 +287,10 @@ export function autoFix(input) {
       }
     };
 
+    // main text first: links and field outlines are mixed from it
+    set('foreground', nudgeAway(c.foreground, [c.background, c.card], (x) => contrast(x, c.background) >= 4.5 && contrast(x, c.card) >= 4.5
+      && contrast(mixedColours({ ...c, foreground: x }, theme).inputLine, c.card) >= 3),
+      `made the main text ${hexToHsl(c.background).l > 0.5 ? 'darker' : 'lighter'} so it is readable`);
     // grey text readable on page and cards
     set('muted', nudgeAway(c.muted, [c.background, c.card], (x) => contrast(x, c.background) >= 4.5 && contrast(x, c.card) >= 4.5),
       `made the grey text a bit ${hexToHsl(c.background).l > 0.5 ? 'darker' : 'lighter'} so it is readable`);
@@ -302,6 +308,9 @@ export function autoFix(input) {
       const m = mixedColours({ ...c, accent: x }, theme);
       return [c.background, c.card, m.accentSoft].every((bg) => contrast(m.accentText, bg) >= 4.5);
     }), `made the accent colour a bit ${hexToHsl(c.background).l > 0.5 ? 'darker' : 'lighter'} so links are easy to read`);
+    // error messages
+    set('danger', nudgeAway(c.danger, [c.background, c.card], (x) => contrast(x, c.background) >= 4.5 && contrast(x, c.card) >= 4.5),
+      `made the error colour a bit ${hexToHsl(c.background).l > 0.5 ? 'darker' : 'lighter'} so error messages are readable`);
     // text on accent / error buttons (after the accent settled)
     set('accentContrast', nudge(c.accentContrast, (x) => contrast(x, c.accent) >= 4.5), 'changed the text colour on accent buttons so it is readable');
     set('dangerContrast', nudge(c.dangerContrast, (x) => contrast(x, c.danger) >= 4.5), 'changed the text colour on error buttons so it is readable');

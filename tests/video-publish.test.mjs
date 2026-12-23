@@ -76,7 +76,7 @@ test('page snippet: lazy video, poster, captions off by default, AI voice note',
   assert.match(s, /preload="none"/);
   assert.match(s, /poster="\/video\/demo-light\.jpg"/);
   assert.match(s, /src="\/video\/demo-light\.mp4"/);
-  assert.match(s, /<track kind="captions" src="\/video\/demo\.vtt"/);
+  assert.match(s, /<track kind="captions" src="\/video\/demo-light\.vtt"/);
   assert.doesNotMatch(s, /\bdefault\b/);
   assert.match(s, /Narrated with an AI voice/);
   assert.doesNotMatch(jsxSnippet({ base: 'x', captions: false }), /<track/);
@@ -88,7 +88,7 @@ test('captions language: the code and its own name; plain HTML snippet for apps 
   assert.match(jsxSnippet({ base: 'demo-light', lang: 'el' }), /srcLang="el" label="Ελληνικά"/);
   const h = htmlSnippet({ base: 'demo-light' });
   assert.match(h, /<video controls playsinline preload="none" poster="\/video\/demo-light\.jpg"/);
-  assert.match(h, /<track kind="captions" src="\/video\/demo\.vtt" srclang="en" label="English">/);
+  assert.match(h, /<track kind="captions" src="\/video\/demo-light\.vtt" srclang="en" label="English">/);
   assert.doesNotMatch(h, /\{\{|\bdefault\b/);
   assert.match(h, /Narrated with an AI voice/);
 });
@@ -137,7 +137,7 @@ test('publish: picks the best quality under the limit, writes mp4 + poster + cap
     const pub = path.join(app.dir, 'public', 'video');
     assert.equal((await stat(path.join(pub, 'demo-light.mp4'))).size, 900_000);
     assert.equal(await readFile(path.join(pub, 'demo-light.jpg'), 'utf8'), 'jpg');
-    assert.match(await readFile(path.join(pub, 'demo.vtt'), 'utf8'), /Meet Recipe Box/);
+    assert.match(await readFile(path.join(pub, 'demo-light.vtt'), 'utf8'), /Meet Recipe Box/);
     assert.equal(r.posterAt, 9);
     assert.match(r.snippet, /demo-light\.mp4/);
     const cfg = JSON.parse(await readFile(path.join(app.dir, '.shipyard-app.json'), 'utf8'));
@@ -203,7 +203,7 @@ test('publish: options --poster-at, --captions-top, --no-captions, --no-patch, -
     const run = mediaRun();
     const r = await main(args({ _: [app.dir, 'launch-light-nomusic'], 'poster-at': '12.5', 'captions-top': true, vtt: 'other', 'no-patch': true }), { run, which: whichAll });
     assert.equal(r.posterAt, 12.5);
-    const vtt = await readFile(path.join(app.dir, 'public/video/demo.vtt'), 'utf8');
+    const vtt = await readFile(path.join(app.dir, 'public/video/demo-light.vtt'), 'utf8');
     assert.match(vtt, /Other\./);
     assert.match(vtt, /line:5%/);
     assert.equal(await readFile(path.join(app.dir, 'src/proxy.ts'), 'utf8'), proxyBefore, '--no-patch leaves the proxy alone');
@@ -339,7 +339,7 @@ test('real ffmpeg: a generated clip becomes mp4 + poster + captions that ffprobe
     assert.match(probe.stdout, /aac/);
     const jpg = await readFile(path.join(pub, 'demo-light.jpg'));
     assert.deepEqual([...jpg.subarray(0, 3)], [0xff, 0xd8, 0xff]);
-    assert.match(await readFile(path.join(pub, 'demo.vtt'), 'utf8'), /Hello\./);
+    assert.match(await readFile(path.join(pub, 'demo-light.vtt'), 'utf8'), /Hello\./);
 
     // the loudness reading used by video-render works on the real tool's output
     const vol = await realRun('ffmpeg', ['-hide_banner', '-nostats', '-i', clip, '-vn', '-af', 'volumedetect', '-f', 'null', '-']);
@@ -347,5 +347,29 @@ test('real ffmpeg: a generated clip becomes mp4 + poster + captions that ffprobe
     assert.ok(v && Number.isFinite(v.meanDb) && Number.isFinite(v.maxDb), vol.stderr.slice(-300));
   } finally {
     await removeDir(app.parent);
+  }
+});
+
+test('publish: a second video never replaces the first without being told, and each has its own captions', async () => {
+  const app = await fixture();
+  try {
+    const deps = { run: mediaRun(), which: whichAll };
+    const out = path.join(app.dir, 'video', 'out');
+    await put(out, 'howto-light-nomusic.mp4', 'RENDER');
+    await put(out, 'howto.vtt', 'WEBVTT\n\n00:00:00.200 --> 00:00:02.300\nHow to add a recipe.\n');
+    await main(args({ _: [app.dir, 'launch-light-nomusic'] }), deps);
+    await assert.rejects(main(args({ _: [app.dir, 'howto-light-nomusic'] }), deps), /another video[\s\S]*--name demo-light-2/);
+    const second = await main(args({ _: [app.dir, 'howto-light-nomusic'], name: 'demo-light-2' }), deps);
+    assert.match(second.snippet, /demo-light-2\.vtt/);
+    const pub = path.join(app.dir, 'public', 'video');
+    assert.match(await readFile(path.join(pub, 'demo-light.vtt'), 'utf8'), /Meet Recipe Box/);
+    assert.match(await readFile(path.join(pub, 'demo-light-2.vtt'), 'utf8'), /How to add/);
+    // the same video rendered again, or --replace, takes the place
+    await put(out, 'launch-light-piano.mp4', 'RENDER');
+    await main(args({ _: [app.dir, 'launch-light-piano'] }), deps);
+    await main(args({ _: [app.dir, 'howto-light-nomusic'], replace: true }), deps);
+    assert.match(await readFile(path.join(pub, 'demo-light.vtt'), 'utf8'), /How to add/);
+  } finally {
+    await rm(app.dir, { recursive: true, force: true });
   }
 });

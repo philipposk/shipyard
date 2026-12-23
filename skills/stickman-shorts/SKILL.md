@@ -1,6 +1,6 @@
 ---
 name: stickman-shorts
-description: "Make a fact-checked vertical 3D stickman short (60 to 90 s) about a real case, in English and a second language, from topic to MP4: research, script, AI voices with word timings, code-built 3D scenes, sound, captions, render. Also says which outside video tools and skills to install, only when one beats what the pipeline already does. Use for \"stickman short\", \"faceless explainer\", \"make the next episode\", \"shorts channel\", \"mystery short\", \"Greek and English short\", or \"/shipyard:stickman-shorts\". For a video of your own app, use video instead."
+description: "Make a fact-checked vertical 3D stickman short about a real case, in two languages, from topic to MP4. Use for \"stickman short\", \"faceless explainer\", \"make the next episode\", \"mystery short\". For a video of your own app, use video."
 ---
 
 # Shipyard stickman shorts

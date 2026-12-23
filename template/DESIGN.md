@@ -1,5 +1,7 @@
 # <APP_NAME> design
 
+<!-- shipyard:design:start (written by the design step) -->
+
 ## Look
 
 Calm and clear. Soft grey-white pages, one friendly blue accent, gently rounded corners. Good for general apps, first projects, anything that should just feel clean.
@@ -59,4 +61,9 @@ Depth: a soft shadow (`--shadow: 0 6px 24px rgba(0, 0, 0, 0.07)`).
 ## Source
 
 A ready-made Shipyard look: "Calm and clear" (`calm-blue`).
-Change it with `/shipyard:design`. That rewrites this file, the colour block in `globals.css`, `src/lib/theme.ts` and `src/lib/fonts.ts` together, so edit through the design step, not by hand.
+Change it with `/shipyard:design`. That rewrites this part of the file, the colour block in `globals.css`, `src/lib/theme.ts` and `src/lib/fonts.ts` together, so edit through the design step, not by hand.
+<!-- shipyard:design:end -->
+
+## Notes for this app
+
+Write this app's own design rules here. A new look replaces only the part above this heading.

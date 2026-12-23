@@ -14,7 +14,7 @@ import { HOME_DIR, ensureHomeDir } from './lib/paths.mjs';
 import * as log from './lib/log.mjs';
 import { listPresets, listCustomLooks, isValidId } from './design/presets.mjs';
 import { validateTokens } from './design/validate.mjs';
-import { headingFont, withDefaults } from './design/tokens.mjs';
+import { headingFont, menuWords, withDefaults } from './design/tokens.mjs';
 import { googleFontsCssUrl } from './design/fonts.mjs';
 import { homeContentWarning } from './design/home-content.mjs';
 import { replicaCss, lookVarsCss, renderReplica, lookFacts, SCREENS } from './design/replica.mjs';
@@ -188,7 +188,7 @@ function viewButtons(t, attr) {
 
 function lookCard(input, { appName, forApp, current, shots }) {
   const t = withDefaults(input);
-  const sentence = `Shipyard: use the ${t.name} look${forApp ? ` for ${forApp}` : ''}`;
+  const sentence = `Shipyard: use the ${t.name} look${forApp ? ` for ${forApp}` : ''}${menuWords(withDefaults(t).layout.nav)}`;
   const isCurrent = current && current === t.id;
   const dflt = t.defaultTheme === 'dark' ? 'dark' : 'light';
   const facts = lookFacts(t).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
