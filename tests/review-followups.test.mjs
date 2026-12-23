@@ -18,7 +18,7 @@ const { loadProfile, saveProfile, updateProfile } = await import('../scripts/lib
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = path.join(TMP, 'app');
-const PERSON = path.join(TMP, 'person');
+const PERSON = path.join(TMP, 'person').replace(/\\/g, '/'); // as typed in Git Bash on Windows, where a bare \ is an escape
 for (const d of [path.join(APP, 'src'), path.join(APP, 'docs'), process.env.SHIPYARD_HOME, path.join(TMP, 'other')]) mkdirSync(d, { recursive: true });
 for (const f of [path.join(APP, 'src/a.ts'), path.join(APP, '.env.local'), path.join(TMP, 'other/.env'), path.join(process.env.SHIPYARD_HOME, 'secrets.env')]) writeFileSync(f, 'KEY=fake\n');
 after(() => rmSync(TMP, { recursive: true, force: true }));
