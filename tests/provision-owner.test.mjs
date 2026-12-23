@@ -176,8 +176,15 @@ test('--url decides where the sign-in link points', async () => {
   try {
     const dir = await makeApp(fake);
     const o = opener();
-    await makeOwner({ appDir: dir, url: 'https://my-app.vercel.app/some/path', opener: o.fn });
+    const site = (body) => async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200 });
+    const slug = JSON.parse(await readFile(path.join(dir, '.shipyard-app.json'), 'utf8')).slug;
+    await makeOwner({ appDir: dir, url: 'https://my-app.vercel.app/some/path', opener: o.fn, fetch: site({ ok: true, ms: 1, app: slug }) });
     assert.ok(o.opened[0].startsWith('https://my-app.vercel.app/auth/confirm?token_hash='));
+    // The link signs in as the admin, so it is never opened on a site that is not this app.
+    for (const body of ['<html>a recipe site</html>', { ok: true, ms: 1, app: 'somebody-else' }]) {
+      await assert.rejects(() => makeOwner({ appDir: dir, url: 'https://my-app.vercel.app', opener: o.fn, fetch: site(body) }), (e) => e.data.reason === 'not-this-app');
+    }
+    assert.equal(o.opened.length, 1);
   } finally {
     await fake.close();
   }

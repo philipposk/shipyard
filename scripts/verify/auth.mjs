@@ -2,7 +2,7 @@
 // Makes a throwaway user (server side), signs in, calls the app's /api/profile with the login token,
 // signs out and deletes the user. The password is random and never printed.
 import { request, joinUrl, pass, failed, skip } from './util.mjs';
-import { createSupabase, supabaseFromEnv, randomPassword, randomTestEmail } from './supabase.mjs';
+import { createSupabase, supabaseFromEnv, randomPassword, randomTestEmail, withCleanup } from './supabase.mjs';
 import { sharedProjectGate } from './shared-guard.mjs';
 
 export async function check(ctx) {
@@ -23,10 +23,14 @@ export async function check(ctx) {
   const problems = [];
   let userId = null;
   let token = null;
+  let early = null;
 
-  try {
+  const signInAndAsk = async () => {
     const created = await sb.createUser(email, password);
-    if (!created.ok) return failed(name, 'could not create a test user', [`Supabase said: ${redact(created.error)}`, 'Check the keys in .env.local belong to this app\'s Supabase project.']);
+    if (!created.ok) {
+      early = failed(name, 'could not create a test user', [`Supabase said: ${redact(created.error)}`, 'Check the keys in .env.local belong to this app\'s Supabase project.']);
+      return;
+    }
     userId = created.id;
     details.push('created a throwaway test user');
 
@@ -78,15 +82,19 @@ export async function check(ctx) {
       if (out.ok) details.push('test user signed out');
       else problems.push(`sign-out failed (${redact(out.error)})`);
     }
+  };
+  const removeUser = async () => {
+    if (!userId) return;
+    const gone = await sb.deleteUser(userId).catch((e) => ({ ok: false, error: e?.message ?? 'failed' }));
+    if (gone.ok) details.push('test user deleted');
+    else problems.push(`the test user was NOT deleted (${email}). Remove it in Supabase > Authentication > Users`);
+  };
+  try {
+    await withCleanup(signInAndAsk, removeUser);
   } catch (err) {
     problems.push(`stopped early: ${redact(err?.message ?? 'unknown error')}`);
-  } finally {
-    if (userId) {
-      const gone = await sb.deleteUser(userId).catch((e) => ({ ok: false, error: e?.message ?? 'failed' }));
-      if (gone.ok) details.push('test user deleted');
-      else problems.push(`the test user was NOT deleted (${email}). Remove it in Supabase > Authentication > Users`);
-    }
   }
+  if (early) return early;
 
   if (problems.length > 0) return failed(name, `${problems.length} problem${problems.length === 1 ? '' : 's'} with sign-in`, problems, { details, warnings: gate.warnings });
   return pass(name, 'sign-in works end to end', details, { warnings: gate.warnings });

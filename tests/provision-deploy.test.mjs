@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, realpath } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile, writeFile, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -28,7 +28,11 @@ const sleep = async () => {};
  * Fake run(): git answers come from `state`, the key scan from `scan`, and vercel
  * from `vercel`. deploy prints a deployment address on stdout and the short address on stderr.
  */
-function makeRun({ status = '', head = 'aaa111', remote = 'aaa111', scan = ok(JSON.stringify({ ok: true, findings: [] })), deployments = [], vercel = {} } = {}) {
+const json = (v) => ({ code: 0, stdout: JSON.stringify(v), stderr: '' });
+const notFound = { code: 1, stdout: '', stderr: 'Error: Project not found. (404)' };
+
+/** `domains`: the addresses Vercel lists for the project (null = Vercel does not say). `projects`: name or id -> id. */
+function makeRun({ domains = null, projects = null, behind = false, fetchFails = false, status = '', head = 'aaa111', remote = 'aaa111', scan = ok(JSON.stringify({ ok: true, findings: [] })), deployments = [], vercel = {} } = {}) {
   const calls = [];
   const queue = [...deployments];
   const fn = async (cmd, args, opts = {}) => {
@@ -37,11 +41,19 @@ function makeRun({ status = '', head = 'aaa111', remote = 'aaa111', scan = ok(JS
       const key = args.join(' ');
       if (key.startsWith('status --porcelain')) return ok(status);
       if (key === 'rev-parse HEAD refs/remotes/origin/main') return remote === null ? { code: 128, stdout: '', stderr: 'fatal' } : ok(`${head}\n${remote}\n`);
+      if (key.startsWith('fetch ')) return fetchFails ? bad('no network', 128) : ok();
+      if (key.startsWith('merge-base --is-ancestor')) return { code: behind ? 0 : 1, stdout: '', stderr: '' };
       return ok();
     }
     if (cmd === process.execPath) return scan;
     if (cmd === 'npx') {
       const rest = args.slice(2);
+      if (rest[0] === 'api') {
+        const m = /^\/v9\/projects\/([^/?]+)(\/domains)?/.exec(rest[1]);
+        if (m[2]) return domains === null ? bad('Error: boom (500)') : json({ domains: domains.map((d) => (typeof d === 'string' ? { name: d, verified: true } : d)) });
+        const id = projects === null ? 'prj_1' : projects[m[1]];
+        return id ? json({ id, name: m[1] === id ? 'the-app' : m[1] }) : notFound;
+      }
       if (vercel[rest[0]]) return vercel[rest[0]](rest, opts);
       if (rest[0] === 'deploy') return queue.shift() ?? ok('https://deployment-abc.vercel.app\n');
       return ok();
@@ -92,7 +104,7 @@ const profileApp = async (slug) => (await loadProfile()).apps.find((a) => a.slug
 test('happy path: checks, deploys, opens the public address, records it and updates sign-in addresses', async () => {
   const { slug, dir } = await makeApp();
   const alias = `https://${slug}.vercel.app`;
-  const r = makeRun({ deployments: [ok('https://deployment-abc.vercel.app\n', `Production: https://deployment-abc.vercel.app\nAliased: ${alias} [3s]\n`)] });
+  const r = makeRun({ domains: [`${slug}.vercel.app`], deployments: [ok('https://deployment-abc.vercel.app\n', `▲ Production  https://deployment-abc.vercel.app\n▲ Aliased         ${alias}\n`)] });
   const f = makeFetch({ [alias]: 200 });
   const authCalls = [];
   const result = await D.deploy({ appDir: dir }, { run: r.fn, fetch: f.fn, sleep, setAuthUrls: async (o) => { authCalls.push(o); return { changed: true }; } });
@@ -171,7 +183,7 @@ test('no Vercel project yet points to provision-vercel', async () => {
 
 test('a Vercel login page in front of the site is caught and explained', async () => {
   const { slug, dir } = await makeApp();
-  const r = makeRun();
+  const r = makeRun({ domains: [`${slug}.vercel.app`] });
   const f = makeFetch({
     [`https://${slug}.vercel.app`]: [401, '<html>Authentication Required</html>'],
     'https://deployment-abc.vercel.app': [401, '<html>https://vercel.com/sso-api?url=</html>'],
@@ -193,17 +205,17 @@ test('a Vercel login page in front of the site is caught and explained', async (
 test('a 200 page that is really the Vercel login is not accepted either', async () => {
   const { slug, dir } = await makeApp();
   const f = makeFetch({ [`https://${slug}.vercel.app`]: [200, '<html><a href="https://vercel.com/sso-api">Continue with Vercel</a></html>'], 'https://deployment-abc.vercel.app': 200 });
-  const result = await D.deploy({ appDir: dir }, { run: makeRun().fn, fetch: f.fn, sleep, setAuthUrls: async () => ({ changed: false }) });
+  const result = await D.deploy({ appDir: dir }, { run: makeRun({ domains: [`${slug}.vercel.app`] }).fn, fetch: f.fn, sleep, setAuthUrls: async () => ({ changed: false }) });
   assert.equal(result.url, 'https://deployment-abc.vercel.app', 'falls back to the address that really opens');
   assert.ok(result.warnings.length > 0);
 });
 
 test('a site that never answers is reported after retrying', async () => {
-  const { dir } = await makeApp();
+  const { slug, dir } = await makeApp();
   const f = makeFetch({});
   const naps = [];
   await assert.rejects(
-    () => D.deploy({ appDir: dir }, { run: makeRun().fn, fetch: f.fn, sleep: async (ms) => { naps.push(ms); }, checkTries: 3 }),
+    () => D.deploy({ appDir: dir }, { run: makeRun({ domains: [`${slug}.vercel.app`] }).fn, fetch: f.fn, sleep: async (ms) => { naps.push(ms); }, checkTries: 3 }),
     (e) => /did not open correctly/.test(e.message) && e.data.reason === 'unreachable' && /answered 404/.test(e.message),
   );
   assert.ok(naps.length >= 4, 'slept between tries');
@@ -213,9 +225,10 @@ test('when Vercel picks another address, the setting is fixed and the app is bui
   const { slug, dir } = await makeApp();
   const real = `https://${slug}-xyz.vercel.app`;
   const r = makeRun({
+    domains: [`${slug}-xyz.vercel.app`],
     deployments: [
-      ok('https://deployment-1.vercel.app\n', `Aliased: ${real} [2s]\n`),
-      ok('https://deployment-2.vercel.app\n', `Aliased: ${real} [2s]\n`),
+      ok('https://deployment-1.vercel.app\n', `▲ Aliased    ${real}\n`),
+      ok('https://deployment-2.vercel.app\n', `▲ Aliased    ${real}\n`),
     ],
   });
   const f = makeFetch({ [real]: 200 });
@@ -232,9 +245,9 @@ test('when Vercel picks another address, the setting is fixed and the app is bui
   assert.equal((await readAppConfig(dir)).siteUrl, real);
 });
 
-test('if Vercel does not print the short address but the recorded one works, that one is used', async () => {
+test('if the deploy does not print the short address, the one Vercel lists for the project is used', async () => {
   const { slug, dir } = await makeApp();
-  const r = makeRun({ deployments: [ok('https://deployment-abc.vercel.app\n', '')] });
+  const r = makeRun({ domains: [`${slug}.vercel.app`], deployments: [ok('https://deployment-abc.vercel.app\n', '')] });
   const f = makeFetch({ [`https://${slug}.vercel.app`]: 200 });
   const result = await D.deploy({ appDir: dir }, { run: r.fn, fetch: f.fn, sleep, setAuthUrls: async () => ({ changed: false }) });
   assert.equal(result.url, `https://${slug}.vercel.app`);
@@ -242,10 +255,76 @@ test('if Vercel does not print the short address but the recorded one works, tha
   assert.deepEqual(result.warnings, []);
 });
 
+test('a stranger who owns <name>.vercel.app is never taken for the app (sign-in links would go to them)', async () => {
+  const { slug, dir } = await makeApp();
+  const real = `https://${slug}-xi.vercel.app`;
+  const stranger = `https://${slug}.vercel.app`;
+  // What CLI 65 prints for an AI agent: JSON on stdout.
+  const report = (n) => ok(JSON.stringify({ status: 'ok', deployment: { url: `https://deployment-${n}.vercel.app`, productionUrl: real } }));
+  for (const domains of [[`${slug}-xi.vercel.app`], null]) {
+    await updateAppConfig(dir, { url: undefined, siteUrl: stranger });
+    const r = makeRun({ domains, deployments: [report(1), report(2)] });
+    const f = makeFetch({ [stranger]: 200, [real]: 200 });
+    const authCalls = [];
+    const result = await D.deploy({ appDir: dir }, { run: r.fn, fetch: f.fn, sleep, setAuthUrls: async (o) => { authCalls.push(o.url); return { changed: true }; } });
+    assert.equal(result.url, real);
+    assert.deepEqual(authCalls, [real]);
+    assert.ok(!f.urls.some((u) => u.startsWith(stranger)), 'the guessed address is not even opened');
+    assert.deepEqual(r.envAdds().map((c) => c.input), [real]);
+  }
+});
+
+test('an address that says it is another app is refused, even when Vercel lists it', async () => {
+  const { slug, dir } = await makeApp();
+  const r = makeRun({ domains: [`${slug}.vercel.app`] });
+  const other = async (url) => new Response(String(url).endsWith('/api/health') ? JSON.stringify({ ok: true, ms: 1, app: 'somebody-else' }) : '<html>hi</html>', { status: 200 });
+  await assert.rejects(() => D.deploy({ appDir: dir }, { run: r.fn, fetch: other, sleep }), /different website/);
+});
+
+test('the student\'s own domain stays the address after a later deploy', async () => {
+  const { slug, dir } = await makeApp();
+  const own = 'https://recipes.example';
+  await updateAppConfig(dir, { url: own, siteUrl: own, launch: { domain: { url: own } } });
+  const r = makeRun({ domains: [`${slug}.vercel.app`, 'recipes.example', { name: 'www.recipes.example', verified: true, redirect: 'recipes.example' }], deployments: [ok('https://d.vercel.app\n', `▲ Aliased  https://${slug}.vercel.app\n`)] });
+  const result = await D.deploy({ appDir: dir }, { run: r.fn, fetch: makeFetch({ [own]: 200, [`https://${slug}.vercel.app`]: 200 }).fn, sleep, setAuthUrls: async () => ({ changed: false }) });
+  assert.equal(result.url, own);
+  assert.deepEqual(r.envAdds(), []);
+});
+
+test('a fresh copy of the app is linked to its own project before deploying', async () => {
+  const { slug, dir } = await makeApp();
+  const r = makeRun({ domains: [`${slug}.vercel.app`], projects: { [slug]: 'prj_mine' } });
+  await D.deploy({ appDir: dir }, { run: r.fn, fetch: makeFetch({ [`https://${slug}.vercel.app`]: 200 }).fn, sleep, setAuthUrls: async () => ({ changed: false }) });
+  const order = r.calls.filter((c) => c.cmd === 'npx').map((c) => c.args[2]);
+  assert.ok(order.indexOf('link') !== -1 && order.indexOf('link') < order.indexOf('deploy'));
+  assert.ok(r.calls.find((c) => c.args[2] === 'link').args.includes('prj_mine'));
+  assert.equal((await readAppConfig(dir)).vercelProjectId, 'prj_mine');
+});
+
+test('a folder linked to another project, or a project that is gone, is not deployed', async () => {
+  const { slug, dir } = await makeApp();
+  await mkdir(path.join(dir, '.vercel'), { recursive: true });
+  await writeFile(path.join(dir, '.vercel', 'project.json'), JSON.stringify({ projectId: 'prj_clone', projectName: 'clone' }));
+  const r = makeRun({ projects: { [slug]: 'prj_mine' } });
+  await assert.rejects(() => D.deploy({ appDir: dir }, { run: r.fn, fetch: makeFetch({}).fn, sleep }), (e) => e.data.reason === 'wrong-vercel-project' && /clone/.test(e.message));
+  const gone = makeRun({ projects: {} });
+  await assert.rejects(() => D.deploy({ appDir: dir }, { run: gone.fn, fetch: makeFetch({}).fn, sleep }), (e) => e.data.reason === 'vercel-project-missing');
+  assert.equal(r.deploys().length + gone.deploys().length, 0);
+});
+
+test('an older folder never replaces a newer version, and no internet is said plainly', async () => {
+  const { dir } = await makeApp();
+  const r = makeRun({ head: 'aaa111', remote: 'bbb222', behind: true });
+  await assert.rejects(() => D.deploy({ appDir: dir }, { run: r.fn, fetch: makeFetch({}).fn, sleep }), (e) => e.data.reason === 'behind-github' && /git pull/.test(e.message));
+  const offline = makeRun({ fetchFails: true });
+  await assert.rejects(() => D.deploy({ appDir: dir }, { run: offline.fn, fetch: makeFetch({}).fn, sleep }), /could not ask GitHub/);
+  assert.equal(r.deploys().length + offline.deploys().length, 0);
+});
+
 test('failing to tell Supabase leaves the site live but reports it as not ok', async () => {
   const { slug, dir } = await makeApp();
   const alias = `https://${slug}.vercel.app`;
-  const r = makeRun({ deployments: [ok('https://d.vercel.app\n', `Aliased: ${alias}\n`)] });
+  const r = makeRun({ domains: [`${slug}.vercel.app`], deployments: [ok('https://d.vercel.app\n', `▲ Aliased  ${alias}\n`)] });
   const result = await D.deploy({ appDir: dir }, {
     run: r.fn,
     fetch: makeFetch({ [alias]: 200 }).fn,
@@ -321,6 +400,23 @@ test('checkSavedAndPushed with real git: clean, only the app file changed, edite
   await assert.rejects(() => D.checkSavedAndPushed(realRun, dir), /not on GitHub yet/);
   assert.equal(git(dir, 'push').status, 0);
   await D.checkSavedAndPushed(realRun, dir);
+});
+
+test('checkSavedAndPushed with real git: a newer version pushed from another computer is noticed', { skip: !haveGit }, async () => {
+  const { dir } = await makeApp();
+  const bare = path.join(tmp, 'remote-newer.git');
+  assert.equal(git(tmp, 'init', '--bare', '-b', 'main', bare).status, 0);
+  git(dir, 'remote', 'add', 'origin', bare);
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-m', 'v1');
+  assert.equal(git(dir, 'push', '-u', 'origin', 'main').status, 0);
+  const other = path.join(tmp, 'other-computer');
+  assert.equal(git(tmp, 'clone', '-q', bare, other).status, 0);
+  await writeFile(path.join(other, 'v2.txt'), 'v2');
+  git(other, 'add', '-A');
+  git(other, 'commit', '-m', 'v2');
+  assert.equal(git(other, 'push').status, 0);
+  await assert.rejects(() => D.checkSavedAndPushed(realRun, dir), (e) => e.data.reason === 'behind-github');
 });
 
 test('checkSavedAndPushed says so when the folder is not a git repository', async () => {

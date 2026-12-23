@@ -205,6 +205,16 @@ test('scaffold refuses a non-empty target and leaves it untouched', async () => 
   assert.deepEqual(await readdir(target), ['mine.txt']);
 });
 
+test('scaffold fills a folder that holds only the plan, and keeps the plan', async () => {
+  const parent = parentDir();
+  const target = path.join(parent, 'planned');
+  await mkdir(target, { recursive: true });
+  await writeFile(path.join(target, 'SPEC.md'), 'my plan');
+  await S.scaffold({ slug: 'planned', name: 'P', description: 'd', parent });
+  assert.equal(await read(target, 'SPEC.md'), 'my plan');
+  assert.match(JSON.parse(await read(target, '.shipyard-app.json')).appId, /^[0-9a-f-]{36}$/);
+});
+
 test('scaffold refuses when the target is a file', async () => {
   const parent = parentDir();
   await mkdir(parent, { recursive: true });

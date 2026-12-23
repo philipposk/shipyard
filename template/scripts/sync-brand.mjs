@@ -19,8 +19,9 @@ const LLMS = "public/llms.txt";
 
 /** A `export const NAME = "..."` string from constants.ts, or null. */
 function stringConst(text, name) {
-  const m = new RegExp(`export const ${name}\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(text);
+  const m = new RegExp(`export const ${name}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'((?:[^'\\\\]|\\\\.)*)'|\`((?:[^\`\\\\$]|\\\\.)*)\`)`).exec(text);
   if (!m) return null;
+  if (m[1] === undefined) return (m[2] ?? m[3]).replace(/\\(.)/g, "$1");
   try {
     return JSON.parse(`"${m[1]}"`);
   } catch {

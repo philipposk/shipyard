@@ -73,3 +73,32 @@ test('pasted keys are blanked out of prompts', async () => {
   assert.ok(!t.includes('f'.repeat(40)));
   assert.match(t, /\[key removed\].*\[key removed\] please/);
 });
+
+test('what was typed after a slash command is kept, and a model without a price is said, not counted as free', () => {
+  const at = (n) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
+  const s = buildStory([
+    { type: 'user', timestamp: at(0), message: { content: '<command-message>new-app</command-message>\n<command-name>/shipyard:new-app</command-name>\n<command-args>build me a recipe app for my grandma</command-args>' } },
+    { type: 'assistant', timestamp: at(1), uuid: 'u', message: { id: 'm', model: 'claude-future-9', usage: { input_tokens: 5, output_tokens: 5 } } },
+  ]);
+  assert.equal(s.steps[0].prompt, '/shipyard:new-app build me a recipe app for my grandma');
+  assert.deepEqual(s.unpriced, ['claude-future-9']);
+  assert.match(storyMarkdown('x', s), /claude-future-9 \(price unknown\)/);
+});
+
+test('without --chats the folder above is searched too, but only for chats that name the app', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'story-home-'));
+  try {
+    const parent = path.join(home, 'work');
+    const app = path.join(parent, 'recipe-box');
+    await mkdir(app, { recursive: true });
+    const chats = chatsFolderFor(parent, home);
+    await mkdir(chats, { recursive: true });
+    const line = (text) => `${JSON.stringify({ type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { content: text } })}\n`;
+    await writeFile(path.join(chats, 'a.jsonl'), line(`make the app in ${app}/ please`));
+    await writeFile(path.join(chats, 'b.jsonl'), line('something about another app'));
+    const r = spawnSync(process.execPath, [SCRIPT, app, '--json'], { encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home } });
+    assert.equal(JSON.parse(r.stdout).prompts, 1, r.stderr);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

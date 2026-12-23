@@ -4,6 +4,8 @@ import path from 'node:path';
 import { run } from '../lib/run.mjs';
 import { pass, failed } from './util.mjs';
 import { findServerKeyMisuse } from './server-key.mjs';
+import { readAllow, ALLOW_FILE } from './allow.mjs';
+import { publishedSecrets, scanBuild, scanLive } from './bundle.mjs';
 
 const ENV_FILE = /(^|\/)\.env(\.[^/]*)?$/;
 const ENV_OK = /\.(example|sample|template)$/;
@@ -12,6 +14,7 @@ export async function check(ctx) {
   const name = 'secrets';
   const details = [];
   const problems = [];
+  const warnings = [];
 
   const scanPath = path.join(ctx.appDir, 'scripts', 'secret-scan.mjs');
   const hasScan = await stat(scanPath).then(() => true, () => false);
@@ -63,12 +66,25 @@ export async function check(ctx) {
     problems.push(`${f} uses the secret server key (it skips every privacy rule, so one missing filter shows everyone's data). Use the signed-in person's own client (createSupabaseServer) instead`);
   }
   if (misuse.checked && misuse.files.length === 0) details.push('the secret server key is used only in the files allowed to');
+  for (const a of misuse.allowed) warnings.push(`${a.file} may use the secret server key (${ALLOW_FILE}: ${a.reason})`);
+  problems.push(...(await readAllow(ctx.appDir)).problems);
+
+  // Everything in the browser files is public, so none of the private values may be in them.
+  const env = ctx.secrets ?? new Map();
+  problems.push(...publishedSecrets(env));
+  const build = await scanBuild(ctx.appDir, env);
+  problems.push(...build.problems);
+  if (build.files > 0 && build.problems.length === 0) details.push(`no private key in the ${build.files} browser files of the last build`);
+  if (ctx.url) {
+    const live = await scanLive(ctx.url, env);
+    problems.push(...live.problems);
+    if (live.files > 0 && live.problems.length === 0) details.push(`no private key in the ${live.files} pages and scripts the live site sends to visitors`);
+  }
 
   // The pre-push hook only runs if git is pointed at the .githooks folder.
   const hooks = await run('git', ['config', '--get', 'core.hooksPath'], { cwd: ctx.appDir });
-  const warnings = [];
   if (hooks.stdout.trim() !== '.githooks') warnings.push('the pre-push key scan is not switched on here (run: git config core.hooksPath .githooks)');
 
   if (problems.length > 0) return failed(name, `${problems.length} problem${problems.length === 1 ? '' : 's'} with keys`, problems, { details, warnings });
-  return pass(name, 'no keys in tracked files', details, { warnings });
+  return pass(name, 'no keys in tracked files or in the browser', details, { warnings });
 }

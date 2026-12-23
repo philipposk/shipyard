@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdir, writeFile, readdir } from 'node:fs/promises';
-import { check } from '../scripts/verify/browser.mjs';
+import { check, emptyPage, menuPages } from '../scripts/verify/browser.mjs';
 import { tempDir, removeDir } from './verify-helpers.mjs';
 
 // A stand-in for the `playwright` package: records what the check does and replays a scenario from scenario.json.
@@ -28,7 +28,7 @@ exports.chromium = {
             for (const b of s.responses ?? []) handlers.response?.({ status: () => b.status, url: () => 'http://x.test' + b.path });
             for (const f of s.requestFailures ?? []) handlers.requestfailed?.({ failure: () => ({ errorText: f.why }), url: () => 'http://x.test' + f.path });
           },
-          async evaluate() { return { scrollWidth: (s.scrollWidth?.[opts.colorScheme]) ?? 390, innerWidth: opts.viewport.width, theme: s.stuckTheme ?? initTheme }; },
+          async evaluate() { if (s.hang) return new Promise(() => {}); return { scrollWidth: (s.scrollWidth?.[opts.colorScheme]) ?? 390, innerWidth: opts.viewport.width, theme: s.stuckTheme ?? initTheme, text: s.text ?? 'Everything you planned for this week', title: 'x', headings: s.headings ?? 1 }; },
           async screenshot({ path: p }) { fs.writeFileSync(p, 'png'); },
         };
         globalThis.__viewports = (globalThis.__viewports ?? []).concat([[opts.viewport.width, opts.viewport.height, opts.colorScheme]]);
@@ -96,6 +96,21 @@ test('console errors, failed requests and sideways scroll are reported; favicon 
   assert.match(text, /light: a request failed: failed \/font\.woff2/);
   assert.doesNotMatch(text, /favicon|prefetch|Failed to load resource|token=abc/);
   assert.match(text, /dark: the page scrolls sideways on a phone \(content is 520px wide, the screen is 390px\)/);
+});
+
+test('a page with no text or no heading is not fine, and a page stuck in a loop does not hang the check', async (t) => {
+  assert.match((await run(await appWithPlaywright(t, { text: '' }))).problems.join('\n'), /light: the home page is empty/);
+  assert.match((await run(await appWithPlaywright(t, { headings: 0 }))).problems.join('\n'), /no visible heading/);
+  const stuck = await check({ appDir: await appWithPlaywright(t, { hang: true }), url: 'https://app.test', app: null, secrets: new Map(), visitLimitMs: 200 });
+  assert.equal(stuck.ok, false);
+  assert.match(stuck.problems.join('\n'), /did not finish within/);
+});
+
+test('emptyPage and menuPages read what a person would see', () => {
+  const good = { text: 'Planner. Everything you planned.', title: '', headings: 1 };
+  assert.equal(emptyPage(good, 'Planner'), null);
+  assert.match(emptyPage(good, 'Tea Shop'), /does not mention the app's name \("Tea Shop"\)/);
+  assert.deepEqual(menuPages('export const NAV_ITEMS: readonly NavItem[] = [\n  { href: "/", label: "Home" },\n  // { href: "/old" },\n  { href: \'/items\', label: "Items" },\n];\nexport const X = [{ href: "/admin" }];'), ['/', '/items']);
 });
 
 test('a missing Chromium download is a skip with the install command', async (t) => {

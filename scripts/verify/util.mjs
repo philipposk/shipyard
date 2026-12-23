@@ -2,6 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseBrand } from '../lib/brand.mjs';
+import { lexScript } from '../../template/scripts/design-check.mjs';
 
 export const REQUEST_TIMEOUT_MS = 20_000;
 
@@ -87,33 +88,13 @@ export function decodeEntities(text) {
 }
 
 /**
- * Remove // and /* *\/ comments from code, leaving strings alone ("http://x" stays).
- * Good enough for the static checks; not a full parser.
+ * JavaScript or TypeScript with its comments replaced by spaces, so line numbers stay right. Uses the reader of the
+ * design check, which knows that the apostrophe in `<p>Don't</p>` does not start a string.
  */
-export function stripComments(code) {
-  let out = '';
-  let i = 0;
-  const n = code.length;
-  while (i < n) {
-    const c = code[i];
-    const d = code[i + 1];
-    if (c === '"' || c === "'" || c === '`') {
-      let j = i + 1;
-      while (j < n && code[j] !== c) j += code[j] === '\\' ? 2 : 1;
-      out += code.slice(i, j + 1);
-      i = j + 1;
-    } else if (c === '/' && d === '/') {
-      while (i < n && code[i] !== '\n') i++;
-    } else if (c === '/' && d === '*') {
-      const end = code.indexOf('*/', i + 2);
-      i = end === -1 ? n : end + 2;
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  return out;
-}
+export const stripComments = (code) => lexScript(String(code)).code;
+
+/** CSS with its comments replaced by spaces. */
+export const stripCssComments = (css) => String(css).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, (c) => c.replace(/[^\n]/g, ' '));
 
 /** The app's own identity file written by scaffold, or null. */
 export async function readAppFile(appDir) {

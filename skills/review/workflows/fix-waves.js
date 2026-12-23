@@ -34,6 +34,10 @@ Finally run \`npx tsc --noEmit\` (ignore errors in files outside your batch) and
 }
 
 phase('Fix')
+const planned = new Set(A.waves.flat())
+const unplanned = A.batches.filter(b => !planned.has(b.k)).map(b => b.k)
+const unknown = [...planned].filter(k => !A.batches.some(b => b.k === k))
+if (unplanned.length || unknown.length) throw new Error(`The plan does not add up: ${[unplanned.length ? `batches in no wave: ${unplanned.join(', ')}` : '', unknown.length ? `waves name batches that do not exist: ${unknown.join(', ')}` : ''].filter(Boolean).join('; ')}. Make it again with plan-waves.mjs`)
 const all = []
 for (let w = 0; w < A.waves.length; w++) {
   const inWave = A.waves[w].map(k => A.batches.find(b => b.k === k)).filter(Boolean)

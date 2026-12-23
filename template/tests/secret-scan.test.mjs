@@ -5,7 +5,7 @@ import { copyFileSync, chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, w
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { scanText, scanRange } from "../scripts/secret-scan.mjs";
+import { scanText, scanRange, decode } from "../scripts/secret-scan.mjs";
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "secret-scan.mjs");
 
@@ -36,6 +36,18 @@ const cases = [
   ["GitHub OAuth token", "GitHub token", `K=${"gho" + "_" + rand(36)}`],
   ["GitHub server token", "GitHub token", `K=${"ghs" + "_" + rand(36)}`],
   ["GitHub user token", "GitHub token", `K=${"ghu" + "_" + rand(36)}`],
+  ["Stripe webhook secret", "Stripe webhook secret", `K=${"whsec" + "_" + rand(32)}`],
+  ["ElevenLabs API key", "ElevenLabs API key", `K=${"sk" + "_" + "0a1b2c3d".repeat(6)}`],
+  ["Groq API key", "Groq API key", `K=${"gsk" + "_" + rand(52)}`],
+  ["Slack token", "Slack token", `K=${["xoxb", "1234567890", rand(24)].join("-")}`],
+  ["SendGrid API key", "SendGrid API key", `K=${["SG", rand(22), rand(43)].join(".")}`],
+  ["npm token", "npm token", `K=${"npm" + "_" + rand(36)}`],
+  ["Hugging Face token", "Hugging Face token", `K=${"hf" + "_" + rand(34)}`],
+  ["Telegram bot token", "Telegram bot token", `K=${"123456789" + ":AA" + rand(33)}`],
+  ["GitLab token", "GitLab token", `K=${"glpat" + "-" + rand(20)}`],
+  ["database address", "Database address with its password", `DATABASE_URL=${"postgresql://postgres.abc" + ":" + rand(16) + "@aws-0-eu.pooler.supabase.com:6543/postgres"}`],
+  ["OpenSSH private key", "Private key block", `-----BEGIN ${"OPENSSH "}PRIVATE KEY-----`],
+  ["encrypted private key", "Private key block", `-----BEGIN ${"ENCRYPTED "}PRIVATE KEY-----`],
   ["Supabase service_role key", "Supabase service_role key", `K=${jwt({ role: "service_role", iss: "supabase" })}`],
 ];
 
@@ -59,6 +71,10 @@ test("ordinary code and short or similar-looking text is not a finding", () => {
     "const prefix = 'sk_live_';",
     "re_short",
     "NEXT_PUBLIC_SUPABASE_ANON_KEY=",
+    "postgres://postgres:postgres@localhost:5432/app",
+    "postgresql://postgres:[YOUR-PASSWORD]@db.abc.supabase.co:5432/postgres",
+    "postgres://user:password@db.internal/app",
+    "redis://:${PASS}@cache:6379",
   ].join("\n");
   assert.deepEqual(scanText(text), []);
 });
@@ -77,7 +93,7 @@ test("scans a real git repo: clean passes, a tracked key fails, an env file fail
     git("config", "user.email", "test@example.com");
     git("config", "user.name", "Test");
     writeFileSync(path.join(dir, "ok.txt"), "nothing secret here\n");
-    writeFileSync(path.join(dir, ".env.example"), `${["sk", "live", rand(24)].join("_")}\n`);
+    writeFileSync(path.join(dir, ".env.example"), "STRIPE_SECRET_KEY=\n");
     git("add", "-A");
 
     const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: dir, encoding: "utf8" });
@@ -104,6 +120,58 @@ test("scans a real git repo: clean passes, a tracked key fails, an env file fail
     result = run();
     assert.equal(result.status, 1);
     assert.match(result.stderr, /\.env\.local/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("scans .env.example, finds real values from .env.local, and reads UTF-16 files", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "scan-local-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+    git("init", "-q");
+    writeFileSync(path.join(dir, ".gitignore"), ".env.local\n");
+    const odd = rand(20).toLowerCase();
+    writeFileSync(path.join(dir, ".env.local"), `ODD_SERVICE_TOKEN="${odd}"\nNEXT_PUBLIC_SITE_NAME_KEY=a-public-value-here\n`);
+    writeFileSync(path.join(dir, ".env.example"), `STRIPE_SECRET_KEY=${["sk", "live", rand(24)].join("_")}\n`);
+    writeFileSync(path.join(dir, "notes.md"), `the token is ${odd}\na-public-value-here\n`);
+    writeFileSync(path.join(dir, "log.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`K=${["sk", "live", rand(24)].join("_")}\r\n`, "utf16le")]));
+    git("add", "-A");
+    const r = spawnSync(process.execPath, [SCRIPT, "--json"], { cwd: dir, encoding: "utf8" });
+    assert.equal(r.status, 1);
+    assert.ok(!r.stdout.includes(odd));
+    assert.deepEqual(JSON.parse(r.stdout).findings.map((f) => `${f.file}:${f.line} ${f.pattern}`).sort(), [
+      ".env.example:1 Stripe secret key", "log.txt:1 Stripe secret key", "notes.md:1 copy of ODD_SERVICE_TOKEN from .env.local"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("decode: pictures are skipped, both kinds of UTF-16 are read", () => {
+  assert.equal(decode(Buffer.from([1, 0, 2, 0])), null);
+  assert.equal(decode(Buffer.from([0xfe, 0xff, 0, 0x41])), "A");
+  assert.equal(decode(Buffer.from("hi")), "hi");
+});
+
+test("a key added while merging two branches is found", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "scan-merge-"));
+  try {
+    const git = (...args) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=T", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const commit = (file, text) => {
+      writeFileSync(path.join(dir, file), text);
+      git("add", "-A");
+      git("commit", "-qm", file);
+    };
+    git("init", "-q", "-b", "main");
+    commit("a.txt", "a\n");
+    const start = git("rev-parse", "HEAD");
+    git("checkout", "-qb", "side");
+    commit("b.txt", "b\n");
+    git("checkout", "-q", "main");
+    commit("c.txt", "c\n");
+    git("merge", "-q", "--no-commit", "--no-ff", "side");
+    commit("a.txt", `a\nK=${["sk", "live", rand(24)].join("_")}\n`);
+    assert.deepEqual(scanRange({ cwd: dir, range: `${start}..HEAD` }).map((f) => `${f.file}:${f.line}`), ["a.txt:2"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -178,7 +246,7 @@ test("--range reports a committed .env.local, ignores .env.example, and does not
     git("commit", "-q", "-m", "one");
     const base = git("rev-parse", "HEAD").trim();
     writeFileSync(path.join(dir, ".env.local"), "A=1\n");
-    writeFileSync(path.join(dir, ".env.example"), `${["sk", "live", rand(24)].join("_")}\n`);
+    writeFileSync(path.join(dir, ".env.example"), "STRIPE_SECRET_KEY=\n");
     // A line that itself starts with "++ " shows up in the diff as "+++ ".
     writeFileSync(path.join(dir, "notes.md"), "++ plus plus\n");
     git("add", "-A", "-f");

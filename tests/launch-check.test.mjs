@@ -9,7 +9,7 @@ import { parseCountry } from '../scripts/launch/countries.mjs';
 import { loadServices } from '../scripts/launch/common.mjs';
 import { tempApp, fakeProfile, fakeStripe, fakeVercel, KEYS } from './launch-helpers.mjs';
 
-const okVerify = async () => [{ name: 'routes', ok: true, summary: 'ok', details: [] }, { name: 'auth', ok: true, skipped: true, reason: 'x', summary: 'x', details: [] }];
+const okVerify = async () => [{ name: 'routes', ok: true, summary: 'ok', details: [] }, { name: 'auth', ok: true, summary: 'ok', details: [] }, { name: 'design', ok: true, skipped: true, reason: 'x', summary: 'x', details: [] }];
 const page = (status = 200, body = '') => ({ ok: status < 300, status, text: async () => body, headers: new Map() });
 const siteFetch = (overrides = {}) => async (url) => {
   const p = new URL(url).pathname;
@@ -67,6 +67,16 @@ test('a fully set up app passes every check, in test and in live mode', async (t
     assert.equal(byId(r).stripe.status, 'ok');
     assert.equal(byId(r)['legal-withdrawal'].status, 'ok');
   }
+});
+
+test('sign-in, privacy or browser checks that could not run stop a real launch and warn before it', async (t) => {
+  const { app, deps, mixed } = await readyApp(t, { live: true });
+  const runVerify = async () => [{ name: 'routes', ok: true, summary: 'ok', details: [] }, { name: 'isolation', ok: true, skipped: true, reason: 'shared project', summary: 'x', details: [] }];
+  const live = byId(await launchCheck({ appDir: app.dir, live: true }, deps({ fetch: mixed(), runVerify })));
+  assert.equal(live.verify.status, 'fail');
+  assert.match(live.verify.detail, /Not tested: Privacy between users \(shared project\)/);
+  const trying = byId(await launchCheck({ appDir: app.dir, live: false }, deps({ fetch: mixed(), runVerify })));
+  assert.equal(trying.verify.status, 'warn');
 });
 
 test('an app that is not set up fails with the command that fixes each thing, and does not crash', async (t) => {

@@ -276,7 +276,9 @@ export function describeVerify(lv) {
   const problems = typeof lv.failed === 'number' ? lv.failed : Array.isArray(lv.failures) ? lv.failures.length : null;
   const when = formatTime(lv.at ?? lv.checkedAt ?? lv.time ?? lv.date ?? lv.timestamp ?? lv.ranAt);
   let html;
-  if (passed === true) html = mark.yes('Passed');
+  const skipped = typeof lv.skipped === 'number' ? lv.skipped : 0;
+  if (passed === true && skipped > 0) html = mark.need(`Passed, but ${skipped} ${skipped === 1 ? 'check' : 'checks'} could not run`);
+  else if (passed === true) html = mark.yes('Passed');
   else if (passed === false && lv.failed === 0) html = mark.need('Not verified');
   else if (passed === false) html = mark.need(problems ? `Failed, ${problems} ${problems === 1 ? 'problem' : 'problems'}` : 'Failed');
   else html = esc('Checked');

@@ -23,6 +23,8 @@ async function fixture(t, fakeOpts, { withProfile = true, withEnv = true } = {})
   execFileSync('git', ['init', '-q'], { cwd: dir });
   execFileSync('git', ['config', 'core.hooksPath', '.githooks'], { cwd: dir });
   execFileSync('git', ['add', '-A'], { cwd: dir });
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=T', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'first'], { cwd: dir });
+  fake.opts.health = { ok: true, app: 'fake-planner', commit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim() };
   if (withEnv) {
     await writeFile(path.join(dir, '.env.local'), [
       `NEXT_PUBLIC_SUPABASE_URL=${fake.url}`, `NEXT_PUBLIC_SUPABASE_ANON_KEY=${ANON}`, `SUPABASE_SERVICE_ROLE_KEY=${SERVER}`, '',
@@ -54,7 +56,7 @@ test('usage errors exit 2 with a plain message', async (t) => {
     assert.match(r.stderr, /Usage: node verify\.mjs/);
   }
   const unknown = await verify([dir, '--only', 'routes,nope'], home);
-  assert.match(unknown.stderr, /Unknown check: nope\. Choose from: secrets, proxy, design, hygiene, routes/);
+  assert.match(unknown.stderr, /Unknown check: nope\. Choose from: secrets, proxy, database, design, hygiene, code, version, routes/);
 });
 
 test('a healthy app: exit 0, JSON result, saved to verify.json and the profile, no keys printed', async (t) => {
@@ -64,9 +66,9 @@ test('a healthy app: exit 0, JSON result, saved to verify.json and the profile, 
   const result = JSON.parse(r.stdout);
   assert.equal(result.ok, true);
   assert.equal(result.url, fake.url);
-  assert.deepEqual(result.checks.map((c) => c.name), ['secrets', 'proxy', 'design', 'hygiene', 'routes', 'protection', 'auth', 'isolation', 'browser']);
+  assert.deepEqual(result.checks.map((c) => c.name), ['secrets', 'proxy', 'database', 'design', 'hygiene', 'code', 'version', 'routes', 'protection', 'auth', 'isolation', 'browser']);
   const byName = Object.fromEntries(result.checks.map((c) => [c.name, c]));
-  for (const n of ['secrets', 'proxy', 'design', 'hygiene', 'routes', 'protection', 'auth', 'isolation']) assert.equal(byName[n].ok && !byName[n].skipped, true, `${n}: ${JSON.stringify(byName[n])}`);
+  for (const n of ['secrets', 'proxy', 'database', 'version', 'design', 'hygiene', 'routes', 'protection', 'auth', 'isolation']) assert.equal(byName[n].ok && !byName[n].skipped, true, `${n}: ${JSON.stringify(byName[n])}`);
   assert.equal(byName.browser.skipped, true);
   assert.ok(!r.stdout.includes(SERVER) && !r.stdout.includes(ANON));
 
@@ -75,8 +77,8 @@ test('a healthy app: exit 0, JSON result, saved to verify.json and the profile, 
   const profile = JSON.parse(await readFile(path.join(home, 'profile.json'), 'utf8'));
   const app = profile.apps.find((a) => a.slug === 'fake-planner');
   assert.equal(app.lastVerify.ok, true);
-  assert.equal(app.lastVerify.passed, 8);
-  assert.deepEqual(app.lastVerify.skippedChecks, ['browser']);
+  assert.equal(app.lastVerify.passed, 10);
+  assert.deepEqual(app.lastVerify.skippedChecks, ['code', 'browser']);
   assert.equal(app.url, fake.url);
   assert.equal(fake.state.users.size, 0);
 });
@@ -93,7 +95,9 @@ test('a failing check exits 1 and the human report says what to fix and what was
   assert.match(r.stdout, /Sign-in: left out with --only/);
   assert.ok(!r.stdout.includes(SERVER));
   const profile = JSON.parse(await readFile(path.join(home, 'profile.json'), 'utf8'));
-  assert.deepEqual(profile.apps[0].lastVerify.failedChecks, ['isolation']);
+  assert.equal(profile.apps[0].lastVerify, null, 'a partial run does not become the status of the app');
+  assert.equal(JSON.parse(await readFile(path.join(dir, '.shipyard', 'verify-partial.json'), 'utf8')).failed, 1);
+  await assert.rejects(readFile(path.join(dir, '.shipyard', 'verify.json'), 'utf8'));
 });
 
 test('--url overrides the saved address', async (t) => {
@@ -108,11 +112,11 @@ test('without any web address the live checks are skipped, not failed (full run 
   const r = await verify([dir, '--json'], home);
   assert.equal(r.code, 0, r.stdout);
   const result = JSON.parse(r.stdout);
-  assert.deepEqual(result.checks.filter((c) => c.skipped).map((c) => c.name), ['routes', 'protection', 'auth', 'browser']);
+  assert.deepEqual(result.checks.filter((c) => c.skipped).map((c) => c.name), ['code', 'version', 'routes', 'protection', 'auth', 'browser']);
   assert.equal(result.checks.find((c) => c.name === 'isolation').ok, true);
   const human = await verify([dir], home);
   assert.equal(human.code, 0);
-  assert.match(human.stdout, /NOT FULLY VERIFIED: \d+ checks passed, 4 could not run/);
+  assert.match(human.stdout, /NOT FULLY VERIFIED: \d+ checks passed, 6 could not run/);
   assert.doesNotMatch(human.stdout, /All \d+ checks passed/);
   // Not in the profile: nothing is written there.
   await assert.rejects(readFile(path.join(home, 'profile.json'), 'utf8'));

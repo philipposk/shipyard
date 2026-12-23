@@ -8,11 +8,13 @@ const HELP = `
 Check that your app is ready to launch.
 
 Usage:
-  node launch-check.mjs <app-folder> [--live] [--url <address>] [--json]
+  node launch-check.mjs <app-folder> [--live] [--url <address>] [--allow-test-users] [--json]
 
   --live        the strict list for taking real money: things that are only warnings while you try things out
                 (own domain, confirmed sign-ups, real emails, Vercel Pro, live Stripe) become failures
   --url <addr>  check this address instead of the one saved for the app
+  --allow-test-users  for an app that shares its Supabase project: also run the checks that make test users
+                (the other apps' sign-up triggers run for them)
   --json        print the result as JSON
 
 Runs the app's own checks (verify.mjs), then: the legal pages name you and list every service; the live site opens
@@ -35,7 +37,7 @@ export async function main(args) {
       throw new log.UsageError(`"${args.url}" is not a web address. Use something like https://example.com`);
     }
   }
-  const result = await launchCheck({ appDir, live: args.live, url: args.url });
+  const result = await launchCheck({ appDir, live: args.live, url: args.url, allowTestUsers: args['allow-test-users'] });
   for (const c of result.checks) {
     MARK[c.status](`${c.label}: ${c.detail}`);
     if (c.fix && (c.status === 'fail' || c.status === 'warn')) log.info(`Next: ${c.fix}`);
@@ -47,5 +49,5 @@ export async function main(args) {
 }
 
 if (isMain(import.meta.url)) {
-  await runCli({ argv: process.argv.slice(2), spec: { boolean: ['live'], string: ['url'] }, help: HELP, main });
+  await runCli({ argv: process.argv.slice(2), spec: { boolean: ['live', 'allow-test-users'], string: ['url'] }, help: HELP, main });
 }

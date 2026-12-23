@@ -8,7 +8,7 @@ import { run as realRun } from '../lib/run.mjs';
 import * as realProfile from '../lib/profile.mjs';
 import * as log from '../lib/log.mjs';
 import {
-  APP_CONFIG_FILE, ProvisionError, readAppConfig, updateAppConfig, appEnvNames, git, repoDisplay,
+  APP_CONFIG_FILE, ProvisionError, readAppConfig, updateAppConfig, appEnvNames, git, repoDisplay, assertEnvMatchesProject,
 } from './common.mjs';
 import { readEnvText } from './envfile.mjs';
 import { skillHint } from '../lib/agent.mjs';
@@ -20,24 +20,34 @@ const SCHEMA_ENV_NAME = 'NEXT_PUBLIC_SUPABASE_SCHEMA';
 // the test ones back over them, so these names are only refreshed in the development environment from then on.
 const PAYMENT_NAMES = new Set(['STRIPE_SECRET_KEY', 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PORTAL_CONFIGURATION']);
 
-/**
- * 'vercel link' appends a bare '.env*' line to .gitignore, which would also hide .env.example-style files.
- * Replace it with '.env*.local' (what the app needs) unless the file already keeps .env.example visible.
- */
-export async function fixGitignore(appDir) {
-  const file = path.join(appDir, '.gitignore');
-  let text;
-  try { text = await readFile(file, 'utf8'); } catch { return false; }
-  const lines = text.split(/\r?\n/);
-  if (!lines.some((l) => l.trim() === '.env*')) return false;
-  if (lines.some((l) => l.trim() === '!.env.example')) return false;
-  const out = [];
-  for (const l of lines) {
-    if (l.trim() !== '.env*') { out.push(l); continue; }
-    if (!lines.some((x) => x.trim() === '.env*.local') && !out.some((x) => x.trim() === '.env*.local')) out.push('.env*.local');
+/** The project this folder is linked to (.vercel/project.json, written by the Vercel CLI), or null. */
+export async function readLink(appDir) {
+  try {
+    const v = JSON.parse(await readFile(path.join(appDir, '.vercel', 'project.json'), 'utf8'));
+    return typeof v?.projectId === 'string' ? { id: v.projectId, name: v.projectName ?? null } : null;
+  } catch {
+    return null;
   }
-  await writeFile(file, out.join('\n'));
-  return true;
+}
+
+/**
+ * Link the folder to a project. 'vercel link' also edits .gitignore (it appends '.env*'), which would leave the app with
+ * an unsaved change that deploy.mjs then refuses. The file is put back exactly as it was; only a missing '.vercel' line
+ * is kept, because that folder must never be committed.
+ */
+export async function linkFolder(vercel, { cwd, project, scope, run }) {
+  const file = path.join(cwd, '.gitignore');
+  let before = null;
+  try { before = await readFile(file, 'utf8'); } catch { /* no .gitignore yet */ }
+  const linked = await vercel.link({ cwd, project, scope, run });
+  if (before !== null) {
+    const hasVercel = before.split(/\r?\n/).some((l) => /^\/?\.vercel\/?$/.test(l.trim()));
+    const wanted = hasVercel ? before : `${before}${before === '' || before.endsWith('\n') ? '' : '\n'}.vercel\n`;
+    let after = null;
+    try { after = await readFile(file, 'utf8'); } catch { /* removed */ }
+    if (linked.ok ? after !== wanted : after !== before) await writeFile(file, linked.ok ? wanted : before);
+  }
+  return linked;
 }
 
 /** Check the app is a git repo with a GitHub remote and a pushed main branch. Returns the remote address. */
@@ -99,7 +109,23 @@ export async function collectEnv({ appDir, config, readSecrets }) {
 }
 
 /**
- * opts: { appDir }
+ * The address people should use, out of the ones Vercel confirmed for this project: the student's own domain, then the
+ * address the app already has, then the one Vercel reported for the last deploy, then a vercel.app one. Null when
+ * Vercel confirmed none.
+ */
+export function pickSiteUrl({ config, hosts, reported = null }) {
+  const hostOf = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ''; } };
+  for (const url of [config.launch?.domain?.url, config.url, config.siteUrl, reported]) {
+    const h = hostOf(url);
+    if (h && hosts.includes(h)) return `https://${h}`;
+  }
+  const rest = hosts.filter((h) => h.endsWith('.vercel.app')).sort((a, b) => a.length - b.length || a.localeCompare(b));
+  const any = rest[0] ?? hosts[0];
+  return any ? `https://${any}` : null;
+}
+
+/**
+ * opts: { appDir, project? (a different name for the Vercel project), useExisting? (this Vercel project is the app's own) }
  * deps: { run, vercel, readSecrets, profile } (all optional, for tests)
  */
 export async function provisionVercel(opts, deps = {}) {
@@ -115,6 +141,14 @@ export async function provisionVercel(opts, deps = {}) {
   const profile = await profileApi.loadProfile();
   const scope = profile.accounts?.vercel?.scope || undefined;
   const app = (profile.apps ?? []).find((a) => a.slug === slug) ?? null;
+  const recorded = config.vercelProject || app?.vercelProject || '';
+  if (opts.project && !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(opts.project)) {
+    throw new ProvisionError(`"${opts.project}" can not be a Vercel project name. Use lowercase letters, numbers and dashes.`);
+  }
+  if (recorded && opts.project && opts.project !== recorded) {
+    throw new ProvisionError(`This app already has the Vercel project "${recorded}". Leave --project out.`);
+  }
+  const project = recorded || opts.project || slug;
 
   log.step(1, total, 'Checking the app is on GitHub');
   const remote = await checkPushed(run, appDir);
@@ -125,6 +159,7 @@ export async function provisionVercel(opts, deps = {}) {
   if (lacking.length > 0) {
     throw new ProvisionError(`The Supabase settings are not in .env.local yet (${lacking.join(', ')}). Run provision-supabase.mjs on this folder first.`);
   }
+  assertEnvMatchesProject(config, values.get('NEXT_PUBLIC_SUPABASE_URL'));
 
   log.step(2, total, 'Checking you are logged in to Vercel');
   const who = await vercel.whoami({ cwd: appDir, run });
@@ -133,15 +168,37 @@ export async function provisionVercel(opts, deps = {}) {
   }
   log.ok(`Logged in to Vercel as ${who.user}.`);
 
-  log.step(3, total, `Creating the Vercel project "${slug}"`);
-  const linked = await vercel.link({ cwd: appDir, project: slug, scope, run });
+  log.step(3, total, `Creating the Vercel project "${project}"`);
+  const target = { cwd: appDir, scope, run };
+  const found = await vercel.projectInfo({ ...target, project: config.vercelProjectId || project });
+  if (!found.ok) throw new ProvisionError(`Vercel did not say whether the project "${project}" already exists, so nothing was changed. ${found.error}`);
+  if (!found.exists && config.vercelProjectId) {
+    throw new ProvisionError(`This app's Vercel project "${project}" is gone (deleted, or in another Vercel account or team). If it was deleted, remove "vercelProject" and "vercelProjectId" from ${APP_CONFIG_FILE} and run this again.`, { reason: 'vercel-project-missing' });
+  }
+  // A project with this name that this app did not make may be another site of the same person. Linking to it would
+  // overwrite its settings, open it to the public and replace what is online there.
+  const folder = await readLink(appDir);
+  const mine = Boolean(recorded) || opts.useExisting || (found.exists && folder?.id === found.id);
+  if (found.exists && !mine) {
+    throw new ProvisionError(
+      `There is already a Vercel project called "${project}" in your account, and it was not made for this app. Nothing was changed.\n`
+      + `  - Another site of yours? Give this app a different project name: --project ${slug}-app\n`
+      + '  - Really this app\'s own project? Run this again with --use-existing. Its settings and the site online are then replaced.',
+      { reason: 'vercel-name-taken', project },
+    );
+  }
+  const linked = await linkFolder(vercel, { ...target, project: found.id ?? project });
   if (!linked.ok) throw new ProvisionError(`Vercel could not create or link the project. ${linked.error}`);
+  const projectId = found.id ?? (await vercel.projectInfo({ ...target, project })).id ?? (await readLink(appDir))?.id ?? null;
+  const projectName = found.name ?? project;
+  // Written down right away: if a later step fails, the next run knows this project is the app's own.
+  await updateAppConfig(appDir, { vercelProject: projectName, ...(projectId ? { vercelProjectId: projectId } : {}) });
   log.ok('Project linked.');
-  await fixGitignore(appDir);
 
-  // The address is only known after the first deploy. Vercel's usual one is <name>.vercel.app;
-  // deploy.mjs corrects it if Vercel picked another.
-  const siteUrl = config.url || config.siteUrl || `https://${slug}.vercel.app`;
+  // Only an address that Vercel lists for this project. <name>.vercel.app is often taken by a stranger, so it is never
+  // guessed; a new project gets its address with the first deploy, and deploy.mjs fills it in then.
+  const listed = await vercel.projectDomains({ ...target, project: projectId ?? projectName });
+  const siteUrl = pickSiteUrl({ config, hosts: listed.hosts });
 
   log.step(4, total, 'Copying the app settings to Vercel');
   const envSet = [];
@@ -152,10 +209,13 @@ export async function provisionVercel(opts, deps = {}) {
     const r = await vercel.envAdd({ cwd: appDir, name, value, scope, run, ...(keepProduction ? { target: ['development'] } : {}) });
     if (r.ok) envSet.push(name);
     else failures.push({ name, error: r.error });
+    if (r.ok && r.readable) log.warn(`Vercel would not hide ${name}, so its value can be read in the Vercel dashboard by people in your team.`);
   }
-  const site = await vercel.envAdd({ cwd: appDir, name: SITE_URL_NAME, value: siteUrl, target: ['production'], scope, run });
-  if (site.ok) envSet.push(SITE_URL_NAME);
-  else failures.push({ name: SITE_URL_NAME, error: site.error });
+  if (siteUrl) {
+    const site = await vercel.envAdd({ cwd: appDir, name: SITE_URL_NAME, value: siteUrl, target: ['production'], scope, run });
+    if (site.ok) envSet.push(SITE_URL_NAME);
+    else failures.push({ name: SITE_URL_NAME, error: site.error });
+  }
   if (failures.length > 0) {
     const detail = failures.map((f) => `${f.name}: ${f.error}`).join('; ');
     throw new ProvisionError(`Vercel did not accept ${failures.length} setting${failures.length === 1 ? '' : 's'} (${failures.map((f) => f.name).join(', ')}). ${detail}`, { envSet, envFailed: failures.map((f) => f.name) });
@@ -164,7 +224,7 @@ export async function provisionVercel(opts, deps = {}) {
   if (missing.length > 0) log.info(`Not set (no value found, fine if you do not use them): ${missing.join(', ')}`);
 
   log.step(5, total, 'Opening the site to visitors');
-  const protection = await vercel.protectionDisable({ cwd: appDir, project: slug, scope, run });
+  const protection = await vercel.protectionDisable({ cwd: appDir, project: projectName, scope, run });
   const protectionManual = !protection.ok;
   if (protection.ok) log.ok('Vercel Authentication is off, so anyone can open the site.');
   else log.warn(`Do this by hand: ${protection.instruction ?? 'In the Vercel dashboard turn off Vercel Authentication for this project.'}`);
@@ -174,10 +234,10 @@ export async function provisionVercel(opts, deps = {}) {
   if (connected.ok) log.ok('GitHub is connected.');
   else log.warn(`Could not connect GitHub automatically (${connected.error}). Deploying with deploy.mjs still works.`);
 
-  await updateAppConfig(appDir, { vercelProject: slug, siteUrl });
+  if (siteUrl) await updateAppConfig(appDir, { siteUrl });
   await profileApi.upsertApp({
     slug,
-    vercelProject: slug,
+    vercelProject: projectName,
     repo: repoDisplay(remote),
     status: app?.status === 'live' ? 'live' : 'provisioned',
     step: 'vercel',
@@ -185,7 +245,7 @@ export async function provisionVercel(opts, deps = {}) {
 
   return {
     ok: true,
-    project: slug,
+    project: projectName,
     scope: scope ?? null,
     siteUrl,
     envSet,

@@ -1,6 +1,7 @@
 // Create a new app folder from the Shipyard template.
 import { readFile, writeFile, readdir, mkdir, stat, chmod, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PLUGIN_ROOT, TEMPLATE_DIR } from '../lib/paths.mjs';
 import { run as realRun } from '../lib/run.mjs';
@@ -21,6 +22,9 @@ const BINARY_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.ico', '.icns', '.woff', '.woff2', '.ttf', '.otf', '.eot', '.pdf', '.zip', '.mp3', '.mp4',
 ]);
 const SKIP_NAMES = new Set(['node_modules', '.next', '.git', '.vercel', '.shipyard', '.DS_Store', 'Thumbs.db']);
+
+/** Written before the app is made (the new-app skill plans first), so they may already be in the app's folder. */
+const KEPT_FILES = ['SPEC.md', 'PLAN.md'];
 
 /** A plain-English reason the slug is not allowed, or null. */
 export function slugProblem(slug) {
@@ -102,10 +106,6 @@ async function pluginVersion() {
   }
 }
 
-async function isEmptyDir(dir) {
-  return (await readdir(dir)).length === 0;
-}
-
 /**
  * Make <parent>/<slug> from the template. Does not commit, install or call any service.
  * opts: { slug, name, description, parent, layout, pwa (default true), isPrivate }
@@ -142,10 +142,15 @@ export async function scaffold(opts, deps = {}) {
   }
 
   let targetExists = false;
+  const kept = new Map();
   try {
     const s = await stat(target);
     if (!s.isDirectory()) throw new ProvisionError(`${target} already exists and is a file. Pick another name or folder.`);
-    if (!(await isEmptyDir(target))) {
+    // The plan is written before the app is made: a folder that holds only that is fine, and the plan is kept.
+    const inside = (await readdir(target)).filter((f) => f !== '.DS_Store');
+    if (inside.length > 0 && inside.every((f) => KEPT_FILES.includes(f))) {
+      for (const f of inside) kept.set(f, await readFile(path.join(target, f)));
+    } else if (inside.length > 0) {
       throw new ProvisionError(`The folder ${target} already exists and is not empty. Pick another name, or another folder with --dir.`);
     }
     targetExists = true;
@@ -172,6 +177,7 @@ export async function scaffold(opts, deps = {}) {
   try {
     await mkdir(parent, { recursive: true });
     await copyTree(templateDir, target, values, counters);
+    for (const [f, content] of kept) await writeFile(path.join(target, f), content);
 
     const createdAt = new Date().toISOString();
     const env = [...DEFAULT_APP_ENV];
@@ -184,6 +190,8 @@ export async function scaffold(opts, deps = {}) {
       pwa,
       private: isPrivate,
       env,
+      // Tells this app apart from another one with the same name (used in a shared Supabase project).
+      appId: randomUUID(),
       createdAt,
       pluginVersion: await pluginVersion(),
     };
@@ -234,6 +242,7 @@ export async function scaffold(opts, deps = {}) {
   } catch (err) {
     await rm(target, { recursive: true, force: true }).catch(() => {});
     if (targetExists) await mkdir(target, { recursive: true }).catch(() => {});
+    for (const [f, content] of kept) await writeFile(path.join(target, f), content).catch(() => {});
     throw err;
   }
 }

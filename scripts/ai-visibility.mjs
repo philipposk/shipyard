@@ -144,8 +144,9 @@ export async function audit(base, f = fetch) {
  * pattern (default: host), which stays case-insensitive.
  */
 export function mentions(answer, name, match) {
-  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`\\b${esc}\\b`).test(answer) || (match ? new RegExp(match, 'i').test(answer) : false);
+  const esc = name.normalize('NFC').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // \b only knows a-z, so it never matches "Σπίτι", "Café" or "Yo!". Letters and digits of every language count here.
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${esc}(?![\\p{L}\\p{N}_])`, 'u').test(answer.normalize('NFC')) || (match ? new RegExp(match, 'i').test(answer) : false);
 }
 
 async function ask(key, model, query, f) {
@@ -156,7 +157,7 @@ async function ask(key, model, query, f) {
     body: JSON.stringify({ model, messages: [{ role: 'user', content: query }], max_tokens: 6000, reasoning: { effort: 'low' } }),
     signal: AbortSignal.timeout(180_000),
   });
-  if (!res.ok) return { error: `HTTP ${res.status}` };
+  if (!res.ok) return { error: `HTTP ${res.status}`, refused: res.status === 401 || res.status === 402 };
   const data = await res.json();
   const answer = data.choices?.[0]?.message?.content ?? '';
   return answer.trim() ? { answer } : { error: 'empty answer' };
@@ -183,12 +184,14 @@ export async function baseline({ name, url, match, queries, models, key, f = fet
   const jobs = models.flatMap((model) => queries.map((query) => ({ model, query })));
   const results = new Array(jobs.length);
   let next = 0;
+  let refused = null; // the key or the credit is no good: every other question would fail the same way
   const pattern = match ?? new URL(url).host.replace(/\./g, '\\.');
   await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
     while (next < jobs.length) {
       const i = next++;
       const { model, query } = jobs[i];
-      const r = await ask(key, model, query, f).catch((e) => ({ error: e.message }));
+      const { refused: stop, ...r } = refused ? { error: refused } : await ask(key, model, query, f).catch((e) => ({ error: e.message }));
+      if (stop) refused = r.error;
       results[i] = { model, query, ...r, mentioned: r.answer ? mentions(r.answer, name, pattern) : false };
     }
   }));
@@ -226,6 +229,13 @@ export async function main(argv, deps = {}) {
   }
   const valid = results.filter((r) => !r.error);
   const hits = valid.filter((r) => r.mentioned).length;
+  if (valid.length === 0) {
+    const why = results[0]?.error ?? 'no answer';
+    const hint = /401/.test(why) ? 'OpenRouter refused the key' : /402/.test(why) ? 'the OpenRouter account has no credit left' : `the first error was: ${why}`;
+    if (args.json) json({ ok: false, mentioned: 0, valid: 0, total: results.length, out, error: hint });
+    else fail(`No model gave an answer (${hint}), so this says nothing about ${args.name}.`);
+    return 1;
+  }
   if (args.json) json({ ok: true, mentioned: hits, valid: valid.length, total: results.length, out });
   else {
     (hits ? ok : warn)(`${hits}/${valid.length} valid answers name ${args.name}.`);

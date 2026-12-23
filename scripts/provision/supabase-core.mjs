@@ -13,6 +13,7 @@ import {
 } from './common.mjs';
 import { updateEnvFile, readEnvText } from './envfile.mjs';
 import { skillHint } from '../lib/agent.mjs';
+import { assertUnchanged, backfillHashesSql, isAlreadyApplied, migrationHash, sqlLiteral } from './shared-sql.mjs';
 
 export const DEFAULT_REGION = 'eu-central-1';
 export const REF_RE = /^[a-z0-9]{20}$/;
@@ -27,6 +28,7 @@ create table if not exists public._shipyard_migrations (
   name text primary key,
   applied_at timestamptz not null default now()
 );
+alter table public._shipyard_migrations add column if not exists hash text;
 alter table public._shipyard_migrations enable row level security;
 revoke all on public._shipyard_migrations from anon, authenticated;
 `;
@@ -75,12 +77,16 @@ export async function readMigrations(appDir) {
 /** Name stored in _shipyard_migrations. Includes the app, so two apps sharing one project don't skip each other's files. */
 export const migrationKey = (slug, file) => `${slug}/${file}`;
 
-/** Run `fn`; if Supabase's database is not ready yet (no answer or a 5xx), wait and try again. */
-export async function withRetry(fn, { tries = 6, delayMs = 5000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+/**
+ * Run `fn`; if Supabase's database is not ready yet (no answer or a 5xx), wait and try again. An answer can also get
+ * lost after the work was done: `alreadyDone(err)` says that a later try failed only because an earlier one went through.
+ */
+export async function withRetry(fn, { alreadyDone, tries = 6, delayMs = 5000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   for (let attempt = 1; ; attempt++) {
     try {
       return await fn();
     } catch (err) {
+      if (attempt > 1 && alreadyDone?.(err)) return [];
       const transient = err?.name === 'ApiError' && (err.status === 0 || err.status >= 500);
       if (!transient || attempt >= tries) throw err;
       await sleep(delayMs);
@@ -200,9 +206,9 @@ async function profileFacts(profileApi, slug) {
   };
 }
 
-async function saveRef({ appDir, profileApi, slug, ref, shared }) {
+async function saveRef({ appDir, profileApi, slug, ref, shared, region }) {
   // `supabaseShared` marks an app that sits in the public schema of a project other apps use (made before shared-schema mode).
-  await updateAppConfig(appDir, { supabaseRef: ref, ...(shared ? { supabaseShared: true } : {}) });
+  await updateAppConfig(appDir, { supabaseRef: ref, ...(shared ? { supabaseShared: true } : {}), ...(region ? { supabaseRegion: region } : {}) });
   await profileApi.upsertApp({ slug, supabaseRef: ref });
 }
 
@@ -283,6 +289,7 @@ export async function provisionSupabase(opts, deps = {}) {
   const recordedRef = config.supabaseRef || app?.supabaseRef || '';
   let ref = recordedRef;
   let created = false;
+  let projectRegion = '';
   let shared = Boolean(config.supabaseShared);
 
   if (ref) {
@@ -293,15 +300,18 @@ export async function provisionSupabase(opts, deps = {}) {
     if (found.status === 'INACTIVE') {
       throw new ProvisionError(`The Supabase project "${found.name}" is paused. Open it in the Supabase dashboard, press Restore project, wait a minute, then run this again.`);
     }
+    projectRegion = found.region ?? '';
     log.ok(`Using the project "${found.name}" (${ref}).`);
   } else {
     const sameName = inOrg.find((p) => p.name === slug && p.status !== 'REMOVED');
     if (sameName) {
       throw new ProvisionError(`A Supabase project called "${slug}" already exists (${refOf(sameName)}). If it is the one for this app, put its id (${refOf(sameName)}) as "supabaseRef" in ${APP_CONFIG_FILE} and run this again. Otherwise pick another app name.`);
     }
+    // An organization whose plan could not be read is not counted as free: a paying customer must not be told they hit
+    // the free limit. If it is free after all, Supabase refuses the new project and freeLimitError explains it then.
     // The free limit is per person, across every FREE organization (paid organizations do not count).
     const planOf = async (slugOrg) => {
-      try { return (await api.getOrganization(auth, slugOrg))?.plan ?? 'free'; } catch { return 'free'; }
+      try { return (await api.getOrganization(auth, slugOrg))?.plan ?? 'unknown'; } catch { return 'unknown'; }
     };
     const chosenPlan = await planOf(orgId);
     let active = projects.filter(countsAsActive);
@@ -326,7 +336,8 @@ export async function provisionSupabase(opts, deps = {}) {
     created = true;
     shared = false;
     // Save at once: if anything below stops, a re-run continues with this project.
-    await saveRef({ appDir, profileApi, slug, ref, shared });
+    projectRegion = project.region ?? region;
+    await saveRef({ appDir, profileApi, slug, ref, shared, region: projectRegion });
     log.ok(`Created the project "${slug}" (${ref}) in ${region}.`);
   }
 
@@ -338,14 +349,18 @@ export async function provisionSupabase(opts, deps = {}) {
   const migrations = await readMigrations(appDir);
   const applied = [];
   const skipped = [];
-  const exec = (sql) => withRetry(() => api.runSql(auth, ref, sql), { sleep });
+  const exec = (sql, extra = {}) => withRetry(() => api.runSql(auth, ref, sql), { sleep, ...extra });
   await exec(TRACKING_SQL);
-  const rows = await exec('select name from public._shipyard_migrations;');
-  const done = new Set((Array.isArray(rows) ? rows : []).map((r) => r.name));
+  const rows = await exec('select name, hash from public._shipyard_migrations;');
+  const done = new Map((Array.isArray(rows) ? rows : []).map((r) => [r.name, r.hash ?? null]));
+  const keyed = migrations.map((m) => ({ ...m, key: migrationKey(slug, m.file) }));
+  assertUnchanged(keyed, done);
+  const unmarked = keyed.filter((m) => done.has(m.key) && !done.get(m.key));
+  if (unmarked.length > 0) await exec(backfillHashesSql('public._shipyard_migrations', unmarked));
 
   // A shared project: another Shipyard app may already own tables with the same names. This app's
   // migrations re-create policies by name, which would silently rewrite the other app's privacy rules.
-  const sharedWith = [...new Set([...done].filter((n) => !n.startsWith(`${slug}/`)).map((n) => n.split('/')[0]))];
+  const sharedWith = [...new Set([...done.keys()].filter((n) => !n.startsWith(`${slug}/`)).map((n) => n.split('/')[0]))];
   if (shared && sharedWith.length > 0) {
     const pending = migrations.filter((m) => !done.has(migrationKey(slug, m.file)));
     const existing = new Set(((await exec(LIST_TABLES_SQL)) ?? []).map((r) => String(r.table_name).toLowerCase()));
@@ -360,9 +375,10 @@ export async function provisionSupabase(opts, deps = {}) {
       skipped.push(file);
       continue;
     }
-    const record = `insert into public._shipyard_migrations (name) values ('${key.replace(/'/g, "''")}') on conflict do nothing;`;
+    // The note that it ran comes first and must be new, so a step that is sent twice (its answer got lost) can not run twice.
+    const record = `insert into public._shipyard_migrations (name, hash) values (${sqlLiteral(key)}, ${sqlLiteral(migrationHash(sql))});`;
     try {
-      await exec(`${sql}\n;\n${record}\n`);
+      await exec(`${record}\n${sql}\n;\n`, { alreadyDone: isAlreadyApplied });
     } catch (err) {
       throw new ProvisionError(`The database step "${file}" failed, so nothing after it was run. ${err.message}`);
     }
@@ -389,7 +405,7 @@ export async function provisionSupabase(opts, deps = {}) {
 
   // 5. Remember
   log.step(5, total, 'Saving what we did');
-  await saveRef({ appDir, profileApi, slug, ref, shared });
+  await saveRef({ appDir, profileApi, slug, ref, shared, region: projectRegion });
   const status = app?.status === 'live' ? 'live' : 'provisioned';
   await profileApi.upsertApp({ slug, status, step: 'supabase' });
 

@@ -21,7 +21,7 @@ const SPARKLES = "✨";
 const STARS = "★".repeat(5);
 
 test("every rule has a test below", () => {
-  assert.equal(RULES.length, 11);
+  assert.equal(RULES.length, 12);
 });
 
 // ---- 1. hard-coded-colour ----------------------------------------------------------------
@@ -60,7 +60,7 @@ test("hard-coded-colour: allowed in globals.css and opengraph images, and in the
 
 test("hard-coded-colour: html entities, page anchors and comments are not colours", () => {
   assert.deepEqual(rules("src/app/p.tsx", `export const a = <a href="#add">x</a>;`), []);
-  assert.deepEqual(rules("src/app/p.tsx", `export const a = "&#8212; and &#x27;";`), []);
+  assert.deepEqual(rules("src/app/p.tsx", `export const a = "&#8230; and &#x27;";`), []);
   assert.deepEqual(rules("src/app/p.tsx", `// the old colour was #ff0000\n/* #00ff00 and rgb(1,2,3) */\nexport const a = 1;`), []);
   assert.deepEqual(rules("src/app/e.css", `/* #ff0000 */\n.a { color: var(--foreground); }`), []);
 });
@@ -292,6 +292,45 @@ test("allow-<rule> works for every rule", () => {
   }
 });
 
+test("wording rules only warn: a real sentence can look like a fake one", () => {
+  const level = (code, options) => checkSource("src/app/p.tsx", code, options).map((f) => `${f.rule}:${f.level}`);
+  assert.deepEqual(level(`export const a = <p>500+ customers</p>;`), ["fake-proof:warning"]);
+  assert.deepEqual(level(`export const a = <button>Notes</button>;`, { brand: ["Notes"] }), ["brand-name-typed:warning"]);
+  assert.deepEqual(level(`export const a = <p>x ${EM} y</p>;`), ["em-dash:problem"]);
+  const dir = makeApp({ "src/app/page.tsx": `export const a = <p>500+ customers</p>;\n` });
+  try {
+    const r = cli(["--root", dir]);
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /! src\/app\/page\.tsx:1 fake-proof/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("good text and code is left alone", () => {
+  for (const code of [
+    `export const a = <p>Order #1234</p>;`,
+    `export const a = "Order #123456";`,
+    `export const a = <p>Devices trusted by you</p>;`,
+    `export const a = <h1>TODO list</h1>;`,
+    `export const a = <div className="fixed bg-black/50" />;`,
+    `import { confirm } from "@/lib/dialog";\nexport const a = () => confirm("Delete?");`,
+    `class A { #fade = 1; b() { return this.#fade; } }`,
+    `export const a = <input className="input" onChange={() => go(1 > 0)} />;`,
+  ]) assert.deepEqual(rules("src/app/p.tsx", code), [], code);
+});
+
+test("the colours and dashes that used to slip through are found", () => {
+  assert.deepEqual(rules("src/app/p.tsx", `export const a = <p style={{ color: "red" }}>x</p>;`), ["hard-coded-colour"]);
+  assert.deepEqual(rules("src/app/p.tsx", `export const a = <p className="bg-[red]">x</p>;`), ["hard-coded-colour"]);
+  assert.deepEqual(rules("src/app/p.jsx", `export const a = <p style={{ color: "#fff" }}>x</p>;`), ["hard-coded-colour"]);
+  assert.deepEqual(rules("src/app/x.scss", `.a { color: navy; }`), ["hard-coded-colour"]);
+  assert.deepEqual(rules("src/app/globals.css", `:root { --a: #fff; }\n.a { color: #fff; }`), ["hard-coded-colour"]);
+  assert.deepEqual(rules("src/app/p.tsx", `export const a = <p>x &mdash; y</p>;`), ["em-dash"]);
+  assert.deepEqual(rules("src/app/p.tsx", `export const a = "border: 1px solid #1234";`), ["hard-coded-colour"]);
+  assert.deepEqual(rules("src/app/p.tsx", `export const a = <input onChange={(e) => set(e)} className="text-sm" />;`), ["small-input-text"]);
+});
+
 test("other file types and folders are not checked", () => {
   assert.deepEqual(rules("src/app/data.json", `{"a": "#fff"}`), []);
   assert.deepEqual(rules("src/app/readme.md", `# #fff ${EM}`), []);
@@ -336,7 +375,7 @@ test("CLI: findings print file:line rule and a fix hint, exit 1", () => {
   try {
     const r = cli(["--root", dir]);
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /src\/app\/page\.tsx:2 hard-coded-colour — use a token like var\(--accent\)/);
+    assert.match(r.stderr, /src\/app\/page\.tsx:2 hard-coded-colour: use a token like var\(--accent\)/);
     assert.ok(!r.stderr.includes("#ff0000"), "the matched text is not repeated");
   } finally {
     rmSync(dir, { recursive: true, force: true });

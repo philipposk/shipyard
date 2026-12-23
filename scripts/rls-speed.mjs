@@ -18,6 +18,7 @@ Usage:
 
 Lists policies that run a function or a sign-in lookup once per row, and the Supabase performance
 advisor's per-row and missing-index findings. Exit code 1 when a per-row policy is found.
+For an app in a shared project only the app's own schema is listed.
 Uses SUPABASE_ACCESS_TOKEN from the Shipyard keys file.
 `;
 
@@ -32,7 +33,7 @@ function apiProblem(status) {
   return `Supabase answered with an error (HTTP ${status}). Try again in a minute.`;
 }
 
-export async function rlsSpeed({ ref }, { fetch = globalThis.fetch, getSecret = realGetSecret, sql } = {}) {
+export async function rlsSpeed({ ref, schema }, { fetch = globalThis.fetch, getSecret = realGetSecret, sql } = {}) {
   if (!/^[a-z0-9]{10,40}$/.test(String(ref))) throw new ProvisionError(`"${ref}" is not a Supabase project reference (the short code in the dashboard address).`);
   const token = await getSecret('SUPABASE_ACCESS_TOKEN');
   const api = `https://api.supabase.com/v1/projects/${ref}`;
@@ -58,7 +59,11 @@ export async function rlsSpeed({ ref }, { fetch = globalThis.fetch, getSecret = 
     advisorChecked = true;
     lints = (Array.isArray(advBody.lints) ? advBody.lints : []).filter((l) => LINTS.includes(l.name));
   }
-  const policies = rows.map((r) => ({ schema: r.schemaname, table: r.tablename, policy: r.policyname, cmd: r.cmd, condition: String(r.condition ?? '').trim() }));
+  // In a shared project the lists cover every app in it. Only this app's own schema is its business: "fixing" the others
+  // would rewrite the privacy rules of someone else's live app.
+  const mine = (name) => !schema || name === schema;
+  lints = lints.filter((l) => mine(l.metadata?.schema ?? (schema && String(l.detail ?? '').includes(`\`${schema}.`) ? schema : undefined)));
+  const policies = rows.filter((r) => mine(r.schemaname)).map((r) => ({ schema: r.schemaname, table: r.tablename, policy: r.policyname, cmd: r.cmd, condition: String(r.condition ?? '').trim() }));
   const advisor = lints.map((l) => ({ name: l.name, detail: l.detail ?? l.title ?? '' }));
   // Per-row policies and missing indexes on foreign keys fail the check; overlapping policies are only listed.
   const failing = policies.length + advisor.filter((l) => l.name === 'auth_rls_initplan' || l.name === 'unindexed_foreign_keys').length;
@@ -67,13 +72,15 @@ export async function rlsSpeed({ ref }, { fetch = globalThis.fetch, getSecret = 
 
 export async function main(args, deps = {}) {
   let ref = args.ref;
+  let schema;
   if (!ref) {
     const appDir = await resolveAppDir(args._[0]);
     const config = await readAppConfig(appDir);
     ref = config.supabaseRef;
+    if (config.shared) schema = config.schema;
     if (!ref) throw new ProvisionError('This app has no Supabase project yet. Run provision-supabase.mjs first.');
   }
-  const r = await rlsSpeed({ ref }, deps);
+  const r = await rlsSpeed({ ref, schema }, deps);
   for (const p of r.policies) log.warn(`per-row policy ${p.schema}.${p.table} "${p.policy}" (${p.cmd}): ${p.condition}`);
   for (const l of r.advisor) log.warn(`advisor ${l.name}: ${l.detail}`);
   if (!r.advisorChecked) log.warn('The Supabase performance advisor did not answer, so missing indexes were not checked. Run this again in a minute.');

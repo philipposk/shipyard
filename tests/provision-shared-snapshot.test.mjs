@@ -170,7 +170,7 @@ test('snapshot: the sign-in fingerprint ignores the address list, which may grow
 
 test('snapshot: the fingerprint questions are read-only, leave the app\'s schema out, hash inside the database, and validate the name', async () => {
   const qs = Snap.fingerprintQueries('app_x');
-  assert.deepEqual(qs.map((q) => q.key), ['policies', 'relations', 'columnAcls', 'functions', 'schemaAcls', 'defaultAcls', 'roleMembers', 'roles', 'extensions', 'publications', 'eventTriggers', 'triggers']);
+  assert.deepEqual(qs.map((q) => q.key), ['policies', 'relations', 'rewritten', 'columnAcls', 'functions', 'schemaAcls', 'defaultAcls', 'roleMembers', 'roles', 'extensions', 'publications', 'eventTriggers', 'triggers']);
   for (const q of qs) {
     assert.match(q.sql, /^select count\(\*\)::int as n, md5\(coalesce\(string_agg\(x\.r, E'\\n' order by x\.r\), ''\)\) as h from \(select /);
     assert.ok(!/\b(insert|update|delete|alter|drop|create|grant|revoke|truncate)\b/i.test(q.sql.replace(/ttl/g, '')), q.key);
@@ -178,7 +178,8 @@ test('snapshot: the fingerprint questions are read-only, leave the app\'s schema
   }
   const by = Object.fromEntries(qs.map((q) => [q.key, q.sql]));
   assert.match(by.policies, /pg_policies where schemaname <> 'app_x'/);
-  assert.match(by.relations, /c\.relfilenode/);
+  assert.match(by.rewritten, /c\.relfilenode/);
+  assert.doesNotMatch(by.relations, /relfilenode/);
   assert.match(by.relations, /c\.relrowsecurity/);
   assert.match(by.relations, /c\.relacl/);
   assert.match(by.relations, /n\.nspname <> 'app_x'/);

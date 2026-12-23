@@ -1,6 +1,8 @@
-// Check: the public pages exist, the 404 page is the app's own, the sign-up route answers, and a signed-out
-// API call gets 401 JSON instead of a redirect to sign-in.
+// Check: the public pages exist, the 404 page is the app's own, sign-up refuses a wrong address, a signed-out API
+// call gets 401 JSON instead of a redirect to sign-in, and no API route gives anything to someone who is not signed in.
 import { request, joinUrl, locationPath, decodeEntities, resolveAppName, pass, failed, skip } from './util.mjs';
+import { knownPublicApi, listApiRoutes, covers } from './api-routes.mjs';
+import { readAllow, ALLOW_FILE } from './allow.mjs';
 import { randomBytes } from 'node:crypto';
 
 export const PAGES = [
@@ -55,6 +57,44 @@ export function signedOutApi(res, base) {
   return { problem: `${where} answered ${res.status}, expected 401 JSON` };
 }
 
+/**
+ * Open every GET route of the app the way a stranger would, without signing in. A made-up path only tests the login
+ * gate; a route that is on the public list by mistake, or that the gate does not cover, shows up only here.
+ */
+async function checkOpenRoutes(ctx) {
+  const problems = [];
+  const warnings = [];
+  const known = await knownPublicApi();
+  const { publicApi } = await readAllow(ctx.appDir);
+  const routes = (await listApiRoutes(ctx.appDir)).filter((r) => r.methods.includes('GET') && !known.some((k) => covers(k, r.path)));
+  const answers = await Promise.all(routes.map((r) => request(joinUrl(ctx.url, r.probe), { headers: { accept: 'application/json' } })));
+  routes.forEach((r, i) => {
+    const res = answers[i];
+    const allowed = [...publicApi.keys()].find((k) => covers(k, r.path));
+    if (allowed) warnings.push(`${r.path} answers visitors who are not signed in (${ALLOW_FILE}: ${publicApi.get(allowed)})`);
+    else if (res.status >= 200 && res.status < 300) {
+      problems.push(`${r.path} answers ${res.status} to a visitor who is not signed in, so anyone can read what it returns. Check the login in ${r.file} and take it off the public list in src/proxy.ts. If it really is public, write it with a reason under "publicApi" in ${ALLOW_FILE}`);
+    } else if (res.status >= 500) problems.push(`${r.path} answers ${res.status} to a visitor who is not signed in, expected 401`);
+    else if (res.status === 0) problems.push(`${r.path}: ${res.error}`);
+  });
+  return { problems, warnings, count: routes.length };
+}
+
+/** An impossible sign-up must be refused in words the page can show. Nothing is created: the email is not valid. */
+async function checkSignup(ctx) {
+  const origin = new URL(ctx.url).origin;
+  const res = await request(joinUrl(ctx.url, '/api/auth/signup'), {
+    method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ email: 'not-an-email', password: '' }),
+  });
+  if (res.status === 0) return `/api/auth/signup: ${res.error}`;
+  if (res.status === 404 || res.status === 405) return `/api/auth/signup answered ${res.status}, so the route is missing or blocked`;
+  let message = null;
+  try { message = JSON.parse(res.text)?.error; } catch { message = null; }
+  if (res.status >= 400 && res.status < 500 && typeof message === 'string') return null;
+  if (res.status >= 200 && res.status < 300) return `/api/auth/signup accepted "not-an-email" as an address (answered ${res.status}). It must refuse it with 400`;
+  return `/api/auth/signup answered ${res.status} to a wrong address, expected 400 with a message. People cannot sign up while it does this`;
+}
+
 /** Is `res` a 404 page that mentions the app by name? */
 function styled404(res, appName) {
   if (res.status !== 404) return { ok: false, why: `answered ${res.status}, expected 404` };
@@ -95,11 +135,9 @@ export async function check(ctx) {
   else if (verdict.note) details.push(`404 page: ${verdict.note}`);
   else if (!details.some((d) => d.includes('404 page'))) details.push('404 page shows the app name');
 
-  // The sign-up route must exist and answer an OPTIONS request (a 405 means the route is missing or blocked).
-  const options = await request(joinUrl(ctx.url, '/api/auth/signup'), { method: 'OPTIONS' });
-  if (options.status === 0) problems.push(`/api/auth/signup: ${options.error}`);
-  else if (options.status === 405 || options.status === 404) problems.push(`/api/auth/signup: OPTIONS answered ${options.status}, so the route is missing or blocked`);
-  else details.push('sign-up route answers');
+  const signup = await checkSignup(ctx);
+  if (signup) problems.push(signup);
+  else details.push('sign-up refuses a wrong address with a clear message');
 
   // A made-up API path: the login gate answers before any route exists, so this tests the gate itself. A 404
   // there proves nothing about the login, so then ask the template's private /api/profile route instead.
@@ -109,6 +147,11 @@ export async function check(ctx) {
   if (api.problem) problems.push(api.problem);
   else details.push(api.detail);
 
-  if (problems.length > 0) return failed(name, `${problems.length} problem${problems.length === 1 ? '' : 's'} found`, problems, { details });
-  return pass(name, `${PAGES.length} pages, the 404 page, the sign-up route and the API login gate all work`, details);
+  const open = await checkOpenRoutes(ctx);
+  problems.push(...open.problems);
+  if (open.count > 0 && open.problems.length === 0) details.push(`${open.count} private API route${open.count === 1 ? '' : 's'} opened without a login: none gave anything away`);
+  const warnings = open.warnings;
+
+  if (problems.length > 0) return failed(name, `${problems.length} problem${problems.length === 1 ? '' : 's'} found`, problems, { details, warnings });
+  return pass(name, `${PAGES.length} pages, the 404 page, sign-up and the login gate all work`, details, { warnings });
 }

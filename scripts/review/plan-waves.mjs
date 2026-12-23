@@ -38,6 +38,23 @@ export function normFile(file, repo = '') {
 }
 
 /**
+ * Can these two entries mean the same file? An entry can be a file, a folder (`src/lib/`) or a pattern (`src/**`,
+ * `src/*.ts`). A pattern counts from its fixed beginning on, so it may say yes too often and never too rarely. Pure.
+ */
+export function filesOverlap(a, b) {
+  if (a === b) return true;
+  const fixed = (f) => (/[*?{[]/.test(f) ? f.slice(0, f.search(/[*?{[]/)).replace(/[^/]*$/, '') : f.endsWith('/') ? f : null);
+  // Next.js folders like [id] and (group) are names, not patterns.
+  const clean = (f) => f.replace(/\[(\.{0,3}[\w-]+)\]/g, '($1)');
+  const [x, y] = [clean(a), clean(b)];
+  const [fx, fy] = [fixed(x), fixed(y)];
+  if (fx !== null && fy !== null) return fx.startsWith(fy) || fy.startsWith(fx);
+  if (fx !== null) return y.startsWith(fx) || `${y}/` === fx;
+  if (fy !== null) return x.startsWith(fy) || `${x}/` === fy;
+  return x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
+
+/**
  * review: { repo?, confirmed: [{ id?, area, where: "file:line", files?: [...] }] }. A finding's number is its `id`
  * (the review workflow sets it), or else its position in `confirmed`.
  * Returns { batches: [{ k, strong, ids, files }], waves: [[k, ...]] }: the busiest batches first, each placed in
@@ -61,7 +78,7 @@ export function planWaves(review, { skip = [], strong = [], repo = review?.repo 
     }
   });
   const batches = [...byArea.values()].map((b) => ({ ...b, files: [...b.files].sort() }));
-  const overlaps = (a, b) => a.files.some((f) => b.files.includes(f));
+  const overlaps = (a, b) => a.files.some((f) => b.files.some((g) => filesOverlap(f, g)));
   const degree = new Map(batches.map((b) => [b, batches.filter((o) => o !== b && overlaps(b, o)).length]));
   batches.sort((a, b) => degree.get(b) - degree.get(a) || a.k.localeCompare(b.k));
   const waves = [];

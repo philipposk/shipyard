@@ -14,7 +14,8 @@ Write a "how this app was made" record from the Claude Code chats that built it.
 Usage:
   node build-story.mjs <app-folder> [--chats <folder>] [--json]
 
-  --chats  folder with the chat files (default: ~/.claude/projects/<app folder, with / as ->)
+  --chats  folder with the chat files (default: the ones for the app folder in ~/.claude/projects, and for the
+           folder above it, where a new app's chat usually starts; from there only chats that name the app)
   --json   print the result as JSON
   --help   show this text
 
@@ -38,6 +39,7 @@ export function priceFor(model) {
   return hit ? hit[1] : null;
 }
 
+/** Estimated US$, 0 for a model without a known price (see `unpriced` in the story). */
 export function costOf(model, u) {
   const p = priceFor(model);
   if (!p) return 0;
@@ -75,7 +77,10 @@ export function promptText(entry) {
   const c = entry.message?.content;
   let text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
   if (Array.isArray(c) && c.some((b) => b?.type === 'tool_result')) return null;
-  text = redact(text.replace(NOISE, '')).trim();
+  // Text typed after a slash command ("/shipyard:new-app build me a recipe app") is stored in its own tag. Keep it.
+  const command = /<command-name>\s*([\s\S]*?)\s*<\/command-name>/.exec(text)?.[1] ?? '';
+  const typed = /<command-args>\s*([\s\S]*?)\s*<\/command-args>/.exec(text)?.[1] ?? '';
+  text = redact(`${typed ? `${command} ${typed}\n` : ''}${text.replace(NOISE, '')}`).trim();
   return text || null;
 }
 
@@ -125,6 +130,7 @@ export function buildStory(entries) {
     finished: sorted.at(-1)?.timestamp ?? null,
     tokens: totals.tokens,
     cost: Math.round(totals.cost * 100) / 100,
+    unpriced: Object.keys(models).filter((m) => !priceFor(m) && m !== '<synthetic>'),
     models: Object.fromEntries(Object.entries(models).map(([k, m]) => [k, { ...m, cost: Math.round(m.cost * 100) / 100 }])),
     steps: steps.map((s) => ({ at: s.at, prompt: s.prompt, lines: s.lines, tokens: s.tokens, cost: Math.round(s.cost * 100) / 100, seconds: s.seconds, ack: s.ack, correction: s.correction })),
   };
@@ -137,8 +143,8 @@ export function storyMarkdown(name, s) {
   const out = [`# How ${name} was made`, '',
     `- Prompts: ${s.prompts} (${s.promptLines} lines typed), of which ${s.corrections} were corrections`,
     `- Agent working time: ${fmtTime(s.workSeconds)}`,
-    `- Tokens: ${fmtTokens(s.tokens)}, about $${s.cost.toFixed(2)} at API prices (a Claude plan pays a flat fee instead)`,
-    `- Models: ${Object.entries(s.models).map(([m, v]) => `${m} ($${v.cost.toFixed(2)})`).join(', ') || 'none'}`,
+    `- Tokens: ${fmtTokens(s.tokens)}, about $${s.cost.toFixed(2)} at API prices (a Claude plan pays a flat fee instead)${s.unpriced?.length ? `. Not counted, price unknown: ${s.unpriced.join(', ')}` : ''}`,
+    `- Models: ${Object.entries(s.models).map(([m, v]) => `${m} (${priceFor(m) ? `$${v.cost.toFixed(2)}` : 'price unknown'})`).join(', ') || 'none'}`,
     '', '## Steps', '',
     '| # | What was asked | Time | Tokens | Cost |', '|---|---|---|---|---|'];
   let i = 0;
@@ -152,12 +158,14 @@ export function storyMarkdown(name, s) {
   return out.join('\n');
 }
 
-async function readChats(folder) {
+async function readChats(folder, mentions = null) {
   let files;
   try { files = (await readdir(folder)).filter((f) => f.endsWith('.jsonl')); } catch { return []; }
   const entries = [];
   for (const f of files) {
-    for (const line of (await readFile(path.join(folder, f), 'utf8')).split('\n')) {
+    const text = await readFile(path.join(folder, f), 'utf8');
+    if (mentions && !mentions.some((m) => text.includes(m))) continue;
+    for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       try { entries.push(JSON.parse(line)); } catch { /* a half-written last line: skip */ }
     }
@@ -170,6 +178,11 @@ export async function main(args) {
   const appDir = await resolveAppDir(args._[0]);
   const folder = args.chats ? path.resolve(args.chats) : chatsFolderFor(appDir);
   const entries = await readChats(folder);
+  // A new app's chat starts in the folder above it: the app folder is made during that chat.
+  if (!args.chats) {
+    const inJson = (p) => JSON.stringify(p).slice(1, -1);
+    entries.push(...await readChats(chatsFolderFor(path.dirname(appDir)), [`${inJson(appDir)}/`, `${inJson(appDir)}\\`, `${inJson(appDir)}"`, `${inJson(appDir)} `]));
+  }
   if (!entries.length) {
     log.fail(`No Claude Code chats found in ${folder}. Use --chats <folder> if the app was built from another folder.`);
     return { ok: false, folder };

@@ -6,6 +6,7 @@
 //  - how an app's migration files are rewritten for that schema (and when they are refused),
 //  - how the project's list of schemas exposed to the API (pgrst.db_schemas) is extended without losing an entry,
 //  - how SQL text is built: only from names that were validated first.
+import { createHash } from 'node:crypto';
 import { ProvisionError, SLUG_RE } from './common.mjs';
 
 export const SCHEMA_NAME_RE = /^[a-z][a-z0-9_]{2,40}$/;
@@ -487,7 +488,7 @@ function statementRanges(toks) {
   let from = 0;
   let depth = 0;
   const flush = (to) => {
-    if (to > from) out.push({ from, to, index: toks[from].i, lead: toks.slice(from, Math.min(to, from + 6)).map((t) => (t.k === 'w' ? t.l : `<${t.k}>`)) });
+    if (to > from) out.push({ from, to, index: toks[from].i, end: toks[to - 1].end, lead: toks.slice(from, Math.min(to, from + 6)).map((t) => (t.k === 'w' ? t.l : `<${t.k}>`)) });
   };
   for (let k = 0; k < toks.length; k++) {
     const t = toks[k];
@@ -737,12 +738,28 @@ function analyzeTokens(toks, schema, { nested }) {
   }
 
   // ---- 4. Strings that name a table or sequence, and function bodies written as strings -------------------
+  // 'example.com' or 'photo.jpg' in a row of data is just text. A string stands for a table, function or sequence when it
+  // is turned into one (::regclass and friends anywhere in the statement) or handed to a function that looks names up.
+  const statementHasReg = statements.map((st) => toks.slice(st.from, st.to).some((x) => x.k === 'w' && /^reg(?:class|proc|procedure|type|oper|operator|namespace|role)$/.test(x.l)));
+  const namesAnObject = (k) => {
+    if (statementHasReg[stmtOfTok[k]]) return true;
+    let depth = 0;
+    for (let j = k - 1; j >= (statements[stmtOfTok[k]]?.from ?? 0); j--) {
+      if (isP(toks[j], ')')) depth++;
+      else if (isP(toks[j], '(')) {
+        if (depth > 0) { depth--; continue; }
+        const fn = toks[j - 1];
+        if (isName(fn) && /^(?:to_reg|pg_|has_|nextval$|currval$|setval$|lo_|table_|query_|schema_|database_|cursor_)/.test(nameOf(fn))) return true;
+      }
+    }
+    return false;
+  };
   for (let k = 0; k < toks.length; k++) {
     const t = toks[k];
     if (t.k !== 's') continue;
     if (!nested && statements[stmtOfTok[k]]?.lead[0] === 'comment') continue;
     const m = STRING_NAME.exec(t.v);
-    if (m) {
+    if (m && namesAnObject(k)) {
       const q = m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2].toLowerCase();
       const nm = m[3] !== undefined ? m[3].replace(/""/g, '"') : m[4];
       if (!ownSchema(q)) add(t.i, `names "${q}.${nm}", which is outside the app's own schema`);
@@ -824,11 +841,32 @@ function analyzeTokens(toks, schema, { nested }) {
   return found;
 }
 
-/** `public.` (the table folder) becomes `<schema>.`; the role word in "from public" is left alone. */
+/**
+ * `public.` (the table folder) becomes `<schema>.`; the role word in "from public" is left alone. Inside a quoted text
+ * only a real name is changed ('public.items', or a function body written as a string): "Your list is public. Anyone
+ * can open it." is a sentence and stays as the student wrote it.
+ */
 export function rewritePublic(sql, schema) {
-  return String(sql)
+  const text = String(sql);
+  const everywhere = (t) => t
     .replace(/(?<![\w$.])public(\s*)\./gi, `${schema}$1.`)
     .replace(/(?<![\w$.])"public"(\s*)\./gi, `"${schema}"$1.`);
+  const onlyNames = (t) => t
+    .replace(/(?<![\w$.])public\.(?=["\w])/gi, `${schema}.`)
+    .replace(/(?<![\w$.])"public"\.(?=["\w])/gi, `"${schema}".`);
+  let out = '';
+  let at = 0;
+  for (const [from, to] of quotedRanges(text)) {
+    out += everywhere(text.slice(at, from)) + onlyNames(text.slice(from, to));
+    at = to;
+  }
+  return out + everywhere(text.slice(at));
+}
+
+/** Where the '...' strings are (function bodies in $$ count as code, the strings inside them as strings). */
+function quotedRanges(text) {
+  const code = blankComments(text);
+  return tokenizeSql(code).filter((t) => t.k === 's').map((t) => [t.i, t.end]);
 }
 
 const shortLine = (line) => line.trim().replace(/\s+/g, ' ').slice(0, 140);
@@ -849,7 +887,12 @@ export function transformMigration(sql, { schema, file = 'migration' }) {
 
   const code = blankComments(rewritten);
   const problems = [];
-  const text = plain(code);
+  // Prose in a string may say "public. "; a name in a string (public.items) may not.
+  let text = plain(code);
+  for (const [from, to] of quotedRanges(rewritten)) {
+    const inside = text.slice(from, to).replace(/public(?=\.(?!\w))|public(?=\s+\.)/gi, 'xxxxxx');
+    text = text.slice(0, from) + inside + text.slice(to);
+  }
   for (const m of text.matchAll(/(?<![\w$.])public\s*\./gi)) problems.push({ index: m.index, why: 'still mentions public. after the rewrite' });
   problems.push(...findProblems(code, schema));
   problems.push(...findUnqualified(code));
@@ -915,7 +958,7 @@ export function mergeDbSchemas(raw, schema) {
   const odd = list.filter((e) => !SAFE_ENTRY.test(e));
   if (odd.length > 0) {
     throw new ProvisionError(
-      `The project's list of exposed schemas has an entry Shipyard does not understand (${odd.map((e) => JSON.stringify(e)).join(', ')}). Nothing was changed. Add the app's schema by hand in the Supabase dashboard (Settings > API > Exposed schemas) instead.`,
+      `The project's list of exposed schemas has an entry Shipyard does not understand (${odd.map((e) => JSON.stringify(e)).join(', ')}). Nothing was changed. The list is a setting on the database role "authenticator" (pgrst.db_schemas); correct that entry there, then run this again.`,
       { reason: 'odd-db-schemas' },
     );
   }
@@ -942,6 +985,8 @@ export function setDbSchemasSql(merged, expectedRaw = null) {
     'begin',
     // 18 = length('pgrst.db_schemas=') + 1
     `  select substr(c, 18) into cur from pg_roles r, unnest(r.rolconfig) c where r.rolname = 'authenticator' and c like 'pgrst.db_schemas=%';`,
+    // The list may already be the new one: an earlier try of this same step whose answer got lost.
+    `  if cur = ${sqlLiteral(merged)} then return; end if;`,
     `  if cur is distinct from ${expected} then`,
     `    raise exception '${DB_SCHEMAS_CHANGED_MESSAGE}';`,
     '  end if;',
@@ -965,7 +1010,7 @@ export function restoreDbSchemasSql(oldRaw) {
 // SQL the shared flow sends. Every name goes through schemaIdent / slugLiteral / sqlLiteral.
 
 /** Create the schema, let the API roles see into it, and create the two bookkeeping tables. */
-export function createSchemaSql(schema, slug) {
+export function createSchemaSql(schema, slug, appId) {
   const s = schemaIdent(schema);
   return [
     `create schema if not exists ${s};`,
@@ -974,16 +1019,19 @@ export function createSchemaSql(schema, slug) {
     `alter default privileges in schema ${s} grant all on tables to service_role;`,
     `alter default privileges in schema ${s} grant all on sequences to service_role;`,
     `alter default privileges in schema ${s} grant all on functions to service_role;`,
-    // Postgres lets everybody (PUBLIC, so also the anonymous visitor) run every new function. Take that away here;
-    // revokePublicFunctionsSql does the same for the functions that already exist, once the files have run.
-    `alter default privileges in schema ${s} revoke execute on functions from public;`,
+    // Postgres lets everybody (PUBLIC, so also the anonymous visitor) run every new function, and that default can not be
+    // changed for one schema only. So every migration takes it away again in its own step (see migrationSql). A function
+    // made later by hand in the dashboard stays open until its author revokes it.
     `create table if not exists ${s}._shipyard_app (slug text primary key, created_at timestamptz not null default now());`,
+    `alter table ${s}._shipyard_app add column if not exists app_id text;`,
     `alter table ${s}._shipyard_app enable row level security;`,
     `revoke all on ${s}._shipyard_app from anon, authenticated;`,
     `create table if not exists ${s}._shipyard_migrations (name text primary key, applied_at timestamptz not null default now());`,
+    `alter table ${s}._shipyard_migrations add column if not exists hash text;`,
     `alter table ${s}._shipyard_migrations enable row level security;`,
     `revoke all on ${s}._shipyard_migrations from anon, authenticated;`,
     `insert into ${s}._shipyard_app (slug) values (${slugLiteral(slug)}) on conflict (slug) do nothing;`,
+    ...(appId ? [`update ${s}._shipyard_app set app_id = ${sqlLiteral(appId)} where slug = ${slugLiteral(slug)} and app_id is null;`] : []),
   ].join('\n');
 }
 
@@ -993,15 +1041,79 @@ export function createSchemaSql(schema, slug) {
  */
 export const revokePublicFunctionsSql = (schema) => `revoke execute on all functions in schema ${schemaIdent(schema)} from public;`;
 
-/** One migration, run as a single step: the file, then the note that it ran. Unnamed objects land in the app's schema. */
-export function migrationSql(schema, file, transformedSql) {
+/**
+ * One migration, run as a single step. The note that it ran comes first and must be new: if an answer gets lost and the
+ * step is sent again, the second one fails on that note instead of adding every row twice. Unnamed objects land in the
+ * app's schema, and new functions are closed to the public in the same step.
+ */
+export function migrationSql(schema, file, transformedSql, hash = null) {
   const s = schemaIdent(schema);
-  return `set local search_path to ${s}, extensions;\n${transformedSql}\n;\ninsert into ${s}._shipyard_migrations (name) values (${sqlLiteral(file)}) on conflict do nothing;\n`;
+  return `set local search_path to ${s}, extensions;\ninsert into ${s}._shipyard_migrations (name, hash) values (${sqlLiteral(file)}, ${hash ? sqlLiteral(hash) : 'null'});\n${transformedSql}\n;\n${revokePublicFunctionsSql(schema)}\n`;
+}
+
+/** True for the error a step gives when its note is already there: an earlier try of the same step went through. */
+export const isAlreadyApplied = (err) => /_shipyard_migrations_pkey/.test(String(err?.message ?? ''));
+
+/** What a database file says, without comments and spacing, as a short fingerprint. */
+export const migrationHash = (sql) => createHash('sha256').update(blankComments(String(sql)).replace(/\s+/g, ' ').trim()).digest('hex');
+
+/**
+ * A database file that already ran must not change afterwards: the change would never reach the database, and nobody would
+ * be told. `applied`: Map name -> fingerprint (null for files that ran before fingerprints were kept).
+ */
+export function assertUnchanged(files, applied) {
+  const changed = files.filter((f) => applied.get(f.key ?? f.file) && applied.get(f.key ?? f.file) !== migrationHash(f.sql)).map((f) => f.file);
+  if (changed.length === 0) return;
+  throw new ProvisionError(
+    `${changed.join(', ')} already ran on the database and ${changed.length === 1 ? 'was' : 'were'} edited afterwards. Those edits would never reach the database. Nothing was changed.\n`
+    + 'Put the file back as it was (git history has it) and write the change in a new file with the next number, for example 0004_add_notes.sql.',
+    { reason: 'migration-changed', files: changed },
+  );
+}
+
+/** Fingerprints for files that ran before fingerprints were kept. `rows`: [{ key, sql }] */
+export const backfillHashesSql = (table, rows) => rows.map((r) => `update ${table} set hash = ${sqlLiteral(migrationHash(r.sql))} where name = ${sqlLiteral(r.key)} and hash is null;`).join('\n');
+
+/**
+ * In shared mode nobody may run a function unless a file says so. A policy that calls a function signed-in people may
+ * not run makes every read of that table fail with "permission denied", so it is caught before anything is sent.
+ * `files`: [{ file, sql }] already rewritten for the schema.
+ */
+export function assertPolicyFunctionsGranted(files, schema) {
+  const own = `(?:"${schema}"|${schema})\\s*\\.\\s*"?([a-z_][a-z0-9_]*)"?`;
+  const granted = new Set();
+  let all = false;
+  const statements = files.flatMap(({ file, sql }) => {
+    const code = blankComments(sql);
+    return statementRanges(tokenizeSql(code)).map((st) => ({ file, lead: st.lead, text: code.slice(st.index, st.end) }));
+  });
+  for (const st of statements) {
+    if (st.lead[0] !== 'grant' || !/\bto\b[\s\S]*\b(?:authenticated|public)\b/i.test(st.text) || !/\b(?:execute|all)\b/i.test(st.text)) continue;
+    if (/\ball\s+functions\s+in\s+schema\b/i.test(st.text)) all = true;
+    for (const m of st.text.matchAll(new RegExp(own, 'gi'))) granted.add(m[1].toLowerCase());
+  }
+  if (all) return;
+  const missing = new Map();
+  for (const st of statements) {
+    if (!(st.lead[1] === 'policy' && ['create', 'alter'].includes(st.lead[0]))) continue;
+    const roles = /\bto\s+([\s\S]*?)(?=\busing\b|\bwith\s+check\b|$)/i.exec(st.text.replace(/'(?:[^']|'')*'/g, "''"))?.[1];
+    if (roles !== undefined && !/\b(?:authenticated|public)\b/i.test(roles)) continue;
+    for (const m of st.text.matchAll(new RegExp(`${own}\\s*\\(`, 'gi'))) {
+      const name = m[1].toLowerCase();
+      if (!granted.has(name)) missing.set(name, st.file);
+    }
+  }
+  if (missing.size === 0) return;
+  const lines = [...missing].map(([name, file]) => `  ${file}: grant execute on function public.${name}(...) to authenticated;`);
+  throw new ProvisionError(
+    `The privacy rules call functions that signed-in people may not run in a shared project, so reading those tables would fail. Nothing was changed.\nAdd ${lines.length === 1 ? 'this line' : 'these lines'} after the function (with its real argument types instead of the dots):\n${lines.join('\n')}`,
+    { reason: 'policy-function-not-granted', functions: [...missing.keys()] },
+  );
 }
 
 export const schemaExistsSql = (schema) => `select 1 as found from pg_namespace where nspname = ${sqlLiteral(assertSchemaName(schema))};`;
 export const appTableExistsSql = (schema) => `select to_regclass(${sqlLiteral(`${schemaIdent(schema)}._shipyard_app`)}) is not null as found;`;
-export const readAppSlugsSql = (schema) => `select slug from ${schemaIdent(schema)}._shipyard_app;`;
+export const readAppSlugsSql = (schema) => `select slug, to_jsonb(a)->>'app_id' as app_id from ${schemaIdent(schema)}._shipyard_app a;`;
 export const migrationsTableExistsSql = (schema) => `select to_regclass(${sqlLiteral(`${schemaIdent(schema)}._shipyard_migrations`)}) is not null as found;`;
-export const readAppliedSql = (schema) => `select name from ${schemaIdent(schema)}._shipyard_migrations;`;
+export const readAppliedSql = (schema) => `select name, to_jsonb(m)->>'hash' as hash from ${schemaIdent(schema)}._shipyard_migrations m;`;
 export const dropSchemaSql = (schema) => `DROP SCHEMA ${schemaIdent(schema)} CASCADE;`;

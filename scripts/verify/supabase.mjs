@@ -42,10 +42,35 @@ export function supabaseFromEnv(env) {
   return { ok: true, url: rawUrl, anonKey, serverKey, schema };
 }
 
+/**
+ * Run `work` and always run `cleanup` after it, also when the person presses Ctrl-C or the program is told to stop.
+ * Without this, stopping verify half way leaves working test accounts in the live database.
+ */
+export async function withCleanup(work, cleanup, { proc = process } = {}) {
+  let cleaning = null;
+  const once = () => (cleaning ??= Promise.resolve().then(cleanup));
+  const stop = (signal) => {
+    proc.stderr?.write?.('\nStopping. Removing the test users first...\n');
+    once().catch(() => {}).then(() => proc.exit(signal === 'SIGINT' ? 130 : 143));
+  };
+  proc.once('SIGINT', stop);
+  proc.once('SIGTERM', stop);
+  try {
+    return await work();
+  } finally {
+    await once();
+    proc.off('SIGINT', stop);
+    proc.off('SIGTERM', stop);
+  }
+}
+
 /** A password with letters, digits and the awkward characters ($ and !) that break sloppy shell quoting. */
 export function randomPassword() {
   return `Sy-${randomBytes(18).toString('base64url')}$!9a`;
 }
+
+const TEST_EMAIL = /^shipyard-test-[0-9a-f]{12}@example\.com$/;
+const STALE_MS = 60 * 60 * 1000;
 
 export function randomTestEmail() {
   return `shipyard-test-${randomBytes(6).toString('hex')}@example.com`;
@@ -130,6 +155,32 @@ export function createSupabase({ url, anonKey, serverKey, schema = 'public', ext
         body: JSON.stringify({ password }),
       });
       return res.status >= 200 && res.status < 300 ? { ok: true } : { ok: false, error: describe(res) };
+    },
+
+    /**
+     * Remove test users that an earlier run left behind because it was stopped half way (a crash, a closed laptop).
+     * Only addresses this tool makes up, and only when over an hour old, so a run going on right now is left alone.
+     * Returns how many were removed.
+     */
+    async removeStaleTestUsers(now = Date.now()) {
+      let removed = 0;
+      const stale = [];
+      for (let page = 1; page <= 20; page++) {
+        const res = await request(`${url}/auth/v1/admin/users?page=${page}&per_page=1000`, { headers: keyHeaders(serverKey) });
+        const users = json(res)?.users;
+        if (!Array.isArray(users)) break;
+        stale.push(...users.filter((u) => TEST_EMAIL.test(u.email ?? '') && now - Date.parse(u.created_at) > STALE_MS));
+        if (users.length < 1000) break;
+      }
+      for (const u of stale) if ((await this.deleteUser(u.id)).ok) removed++;
+      return removed;
+    },
+
+    /** Names of every table and view the database API offers in the app's schema, or null when it does not say. */
+    async tableNames() {
+      const res = await request(`${url}/rest/v1/`, { headers: { ...keyHeaders(serverKey), ...profileHeaders('GET') } });
+      const definitions = json(res)?.definitions;
+      return res.status === 200 && definitions && typeof definitions === 'object' ? Object.keys(definitions) : null;
     },
 
     async deleteUser(id) {

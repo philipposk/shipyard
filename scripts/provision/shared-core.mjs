@@ -3,6 +3,8 @@
 // The app gets its own Postgres schema (a separate folder for its tables). Shipyard looks at the project first,
 // changes only the few things shared mode is allowed to change, looks again, and stops with exact "put it back"
 // commands if anything else is different. It never reverts anything by itself.
+import { readFile, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import * as api from '../lib/supabase-api.mjs';
 import { getSecret as realGetSecret } from '../lib/secrets.mjs';
@@ -17,15 +19,17 @@ import {
 import { assertSchemaAware } from './app-schema-check.mjs';
 import {
   assertSchemaName, schemaNameProblem, defaultSchemaName, transformMigration, mergeDbSchemas, splitSchemaList,
-  createSchemaSql, migrationSql, setDbSchemasSql, revokePublicFunctionsSql, DB_SCHEMAS_CHANGED_MESSAGE,
-  schemaExistsSql, appTableExistsSql, readAppSlugsSql, migrationsTableExistsSql, readAppliedSql,
+  createSchemaSql, migrationSql, setDbSchemasSql, DB_SCHEMAS_CHANGED_MESSAGE,
+  schemaExistsSql, appTableExistsSql, readAppSlugsSql, migrationsTableExistsSql, readAppliedSql, schemaIdent,
+  assertUnchanged, assertPolicyFunctionsGranted, backfillHashesSql, isAlreadyApplied, migrationHash,
 } from './shared-sql.mjs';
 import {
   takeSnapshot, diffSnapshots, probeSchemas, restoreCommands, saveSnapshotFile, utcStamp, SNAPSHOT_DIR,
 } from './shared-snapshot.mjs';
 
+export const LIST_WARNING = 'From now on the list of schemas this project\'s API serves is kept in the database itself. The dashboard setting "Exposed schemas" (Settings > API) no longer has any effect in this project. To serve another schema later, let Shipyard add it, or change pgrst.db_schemas on the role "authenticator".';
 export const SCHEMA_ENV_NAME = 'NEXT_PUBLIC_SUPABASE_SCHEMA';
-export const SHARED_WARNING = 'Apps in the same project share one login list: someone with an account in another app there can sign in here with the same email and password. Each app\'s data stays separate.';
+export const SHARED_WARNING = 'Apps in the same project share one login list: someone with an account in another app there can sign in here with the same email and password. The apps keep their data in separate places, but they share one server key: if that key leaks from one app, or one app has a serious bug, the data of every app in the project is open. Do not mix an app that holds payments or very private data with others.';
 export const SHARED_IO_WARNING = 'This project has one disk IO budget for every app in it. Do not add a job that runs every minute, a new realtime feed, or tight polling without saying what it costs. Frequent work belongs in the app, not in database cron.';
 
 const isTrue = (v) => v === true || v === 't' || v === 'true' || v === 1;
@@ -46,8 +50,35 @@ function chooseSchema(slug, requested) {
   return name;
 }
 
+const UNRESOLVED_FILE = 'shared-unresolved.json';
+
 /**
- * opts: { appDir, shared (project id), schema?, dryRun? }
+ * An earlier run stopped because something in the project changed that should not have. Until that is put back, or the
+ * owner says the change is fine (--accept-changes), no new run may start: it would compare against the changed state.
+ */
+async function assertNothingUnresolved({ appDir, ref, now, accept }) {
+  const file = path.join(appDir, SNAPSHOT_DIR, UNRESOLVED_FILE);
+  let saved;
+  try { saved = JSON.parse(await readFile(file, 'utf8')); } catch { return; }
+  if (saved?.ref !== ref || !saved.pre) return;
+  const dbSchemasAfter = splitSchemaList(now.apiRole.dbSchemas.raw);
+  const lostSchemas = saved.dbSchemasAfter.filter((s) => s !== saved.schema && !dbSchemasAfter.includes(s) && dbSchemasAfter.length > 0);
+  const { unexpected } = diffSnapshots(saved.pre, now, { schema: saved.schema, dbSchemasAfter, allowListAdds: saved.allowListAdds });
+  const open = [...unexpected, ...(lostSchemas.length ? [`The API no longer serves: ${lostSchemas.join(', ')}.`] : [])];
+  if (open.length === 0 || accept) {
+    await rm(file, { force: true });
+    if (open.length > 0) log.warn('Continuing with the changes from the earlier run accepted.');
+    return;
+  }
+  throw new ProvisionError(
+    `An earlier run stopped because the project had changed in a way it should not, and that is still so.\n${open.map((p) => `  - ${p}`).join('\n')}\n`
+    + 'Nothing was done now. Put it back, or, if you know where the change came from (you, or another app\'s own update), run this again with --accept-changes.',
+    { reason: 'unresolved-change', unexpected: open },
+  );
+}
+
+/**
+ * opts: { appDir, shared (project id), schema?, dryRun?, acceptChanges? }
  * deps: { fetch, restFetch?, sleep, getSecret, run, profile, now } (all optional, for tests)
  */
 export async function provisionShared(opts, deps = {}) {
@@ -87,7 +118,8 @@ export async function provisionShared(opts, deps = {}) {
   // The app's database files, rewritten for the schema. A file that touches anything shared stops everything here,
   // before Supabase has been asked anything.
   const migrations = await readMigrations(appDir);
-  const planned = migrations.map(({ file, sql }) => ({ file, ...transformMigration(sql, { schema, file }) }));
+  const planned = migrations.map(({ file, sql }) => ({ file, original: sql, ...transformMigration(sql, { schema, file }) }));
+  assertPolicyFunctionsGranted(planned, schema);
 
   // The app's own code must use the schema too. Otherwise the deployed app would talk to `public`, which in a shared
   // project belongs to the other apps.
@@ -111,25 +143,35 @@ export async function provisionShared(opts, deps = {}) {
   await api.waitHealthy(auth, ref, { timeoutMs: 3 * 60_000 });
   log.ok(`Using the project "${project?.name ?? ref}" (${refOf(project) || ref}). Other apps there are not touched.`);
 
-  const exec = (sql) => withRetry(async () => asRows(await api.runSql(auth, ref, sql)), { sleep });
+  const exec = (sql, extra = {}) => withRetry(async () => asRows(await api.runSql(auth, ref, sql)), { sleep, ...extra });
   const restFetch = deps.restFetch ?? deps.fetch;
   const url = projectUrl(ref);
 
   // ---- 2. Look before ---------------------------------------------------------------------------------------
   log.step(2, total, 'Looking at the project before changing anything (read-only)');
   const exists = asRows(await exec(schemaExistsSql(schema))).length > 0;
-  const applied = new Set();
+  const applied = new Map();
   if (exists) {
     const hasMarker = isTrue(asRows(await exec(appTableExistsSql(schema)))[0]?.found);
-    const owners = hasMarker ? asRows(await exec(readAppSlugsSql(schema))).map((r) => r.slug) : [];
-    if (!hasMarker || !owners.includes(slug)) {
+    const owners = hasMarker ? asRows(await exec(readAppSlugsSql(schema))) : [];
+    const owner = owners.find((r) => r.slug === slug);
+    // The same name is not enough: a second app called "notes" would silently sit on the first one's tables. The id made
+    // with the app decides. An app from before the id existed is recognised by what its own folder recorded.
+    const recordedHere = config.supabaseRef === ref && config.schema === schema;
+    const sameApp = owner && (owner.app_id ? owner.app_id === config.appId : recordedHere);
+    if (owner && !sameApp) {
+      throw new ProvisionError(`The schema "${schema}" in this project belongs to a different app that is also called "${slug}". Nothing was changed. Pick another name with --schema (for example --schema ${schema}_2).${owner.app_id ? '' : ` If it really is this app (an earlier run stopped halfway), add "supabaseRef": "${ref}", "schema": "${schema}" and "shared": true to ${APP_CONFIG_FILE} and run this again.`}`, { reason: 'schema-taken' });
+    }
+    if (!hasMarker || !owner) {
       throw new ProvisionError(`The schema "${schema}" already exists in this project and does not belong to this app: another app already uses this name. Nothing was changed. Pick another name with --schema (for example --schema ${schema}_2).`, { reason: 'schema-taken' });
     }
     if (isTrue(asRows(await exec(migrationsTableExistsSql(schema)))[0]?.found)) {
-      for (const r of asRows(await exec(readAppliedSql(schema)))) applied.add(String(r.name));
+      for (const r of asRows(await exec(readAppliedSql(schema)))) applied.set(String(r.name), r.hash ?? null);
     }
   }
+  assertUnchanged(migrations, applied);
   const pre = await takeSnapshot({ auth, ref, exec, api, now, schema });
+  await assertNothingUnresolved({ appDir, ref, now: pre, accept: Boolean(opts.acceptChanges) });
   const stamp = utcStamp(now());
   const snapshotName = `shared-snapshot-${stamp}.json`;
   const snapshotRel = `${SNAPSHOT_DIR}/${snapshotName}`;
@@ -158,7 +200,7 @@ export async function provisionShared(opts, deps = {}) {
     }
     baseList = splitSchemaList(platform);
     if (baseList.length === 0) {
-      throw new ProvisionError('Shipyard could not find out which schemas this project\'s API serves (the project does not say, and Supabase did not tell). Nothing was changed. Add the app\'s schema by hand in the Supabase dashboard (Settings > API > Exposed schemas), or try again in a minute.', { reason: 'unknown-db-schemas' });
+      throw new ProvisionError('Shipyard could not find out which schemas this project\'s API serves (the project does not say, and Supabase did not tell). Nothing was changed. Try again in a minute.', { reason: 'unknown-db-schemas' });
     }
     baseRaw = baseList.join(', ');
   }
@@ -174,6 +216,8 @@ export async function provisionShared(opts, deps = {}) {
 
   log.warn(SHARED_WARNING);
   log.warn(SHARED_IO_WARNING);
+  const notes = [SHARED_WARNING, SHARED_IO_WARNING, ...(inferred && merge.changed ? [LIST_WARNING] : [])];
+  if (notes.includes(LIST_WARNING)) log.warn(LIST_WARNING);
 
   const plan = {
     createSchema: !exists,
@@ -198,7 +242,7 @@ export async function provisionShared(opts, deps = {}) {
     log.info('Site URL, email settings, providers, the public schema and auth.users triggers: never touched.');
     return {
       ok: true, dryRun: true, shared: true, ref, schema, snapshotFile: snapshotRel, plan,
-      probesBefore: preProbe, warnings: [SHARED_WARNING, SHARED_IO_WARNING],
+      probesBefore: preProbe, warnings: notes,
     };
   }
 
@@ -211,20 +255,22 @@ export async function provisionShared(opts, deps = {}) {
   let listWritten = false;
   try {
     log.step(3, total, `Creating the app's own space "${schema}"`);
-    await exec(createSchemaSql(schema, slug));
+    const appId = config.appId ?? randomUUID();
+    if (!config.appId) await updateAppConfig(appDir, { appId });
+    await exec(createSchemaSql(schema, slug, appId));
+    const unmarked = migrations.filter((m) => applied.has(m.file) && !applied.get(m.file)).map((m) => ({ key: m.file, sql: m.sql }));
+    if (unmarked.length > 0) await exec(backfillHashesSql(`${schemaIdent(schema)}._shipyard_migrations`, unmarked));
     done.push(exists ? 'checked the schema' : `created the schema "${schema}"`);
 
     log.step(4, total, 'Building the database inside it');
     for (const m of pending) {
       try {
-        await exec(migrationSql(schema, m.file, m.sql));
+        await exec(migrationSql(schema, m.file, m.sql, migrationHash(m.original)), { alreadyDone: isAlreadyApplied });
       } catch (err) {
         throw new ProvisionError(`The database step "${m.file}" failed, so nothing after it was run (that step itself was undone). ${err.message}`);
       }
       done.push(`ran ${m.file}`);
     }
-    // Postgres lets everybody run every new function; only the roles the files granted explicitly may.
-    await exec(revokePublicFunctionsSql(schema));
     if (planned.length === 0) log.warn('No database files found in supabase/migrations.');
     else log.ok(`Database ready: ${pending.length} new step${pending.length === 1 ? '' : 's'} run, ${skipped.length} already done.`);
 
@@ -250,7 +296,7 @@ export async function provisionShared(opts, deps = {}) {
       const lost = baseList.filter((s) => after[s] === 'not-exposed' && preProbe[s] !== 'not-exposed');
       if (lost.length > 0) extra += `\nThe API no longer serves: ${lost.join(', ')}. Other apps may be broken until the list is put back.`;
       if (listWritten || lost.length > 0) {
-        restore = restoreCommands({ pre, schema, schemaCreated: !exists });
+        restore = restoreCommands({ pre, schema, schemaCreated: !exists, added: additions });
         extra += `\n${restore.join('\n')}`;
       }
     }
@@ -266,7 +312,7 @@ export async function provisionShared(opts, deps = {}) {
   const diff = diffSnapshots(pre, post, { schema, dbSchemasAfter: merge.list, allowListAdds: additions });
   const probeAfter = await probe([...new Set([...baseList, schema])], 4);
   const broken = [];
-  const warnings = [SHARED_WARNING, SHARED_IO_WARNING];
+  const warnings = [...notes, ...diff.notices];
   for (const s of baseList) {
     if (probeAfter[s] === 'not-exposed') {
       if (preProbe[s] === 'not-exposed') warnings.push(`The API did not serve "${s}" before this run either, so that is not caused by this change.`);
@@ -285,7 +331,9 @@ export async function provisionShared(opts, deps = {}) {
     ...snapshotBase, phase: 'after', pre, post, diff, probes: { before: preProbe, after: probeAfter },
   });
   if (problems.length > 0) {
-    const restore = restoreCommands({ pre, schema, schemaCreated: !exists });
+    const restore = restoreCommands({ pre, post, schema, schemaCreated: !exists, added: allowAdds, platformList: inferred ? baseList : null });
+    // Remember it: the next run must not take the changed project as the new "how it should look".
+    if (diff.unexpected.length > 0) await saveSnapshotFile(appDir, UNRESOLVED_FILE, { version: 1, ref, schema, pre, dbSchemasAfter: merge.list, allowListAdds: additions });
     throw new ProvisionError(
       `Stopped: after the change the project does not look the way it should.\n${problems.map((p) => `  - ${p}`).join('\n')}\n`
       + 'Nothing was put back automatically. If another person changed the project at the same time, the differences may not be from this run; the saved files below show both states.\n'
@@ -306,7 +354,7 @@ export async function provisionShared(opts, deps = {}) {
   });
   log.ok('Keys saved in .env.local (this file never goes to GitHub).');
   const env = Array.isArray(config.env) && !config.env.includes(SCHEMA_ENV_NAME) ? { env: [...config.env, SCHEMA_ENV_NAME] } : {};
-  await updateAppConfig(appDir, { supabaseRef: ref, schema, shared: true, ...env });
+  await updateAppConfig(appDir, { supabaseRef: ref, schema, shared: true, ...(project?.region ? { supabaseRegion: project.region } : {}), ...env });
   const status = app?.status === 'live' ? 'live' : 'provisioned';
   await profileApi.upsertApp({ slug, supabaseRef: ref, schema, shared: true, status, step: 'supabase' });
 

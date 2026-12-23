@@ -217,6 +217,14 @@ export function findProblems(sql, isolation = []) {
       } else if (!roles.every((r) => r === "authenticated" || r === "service_role")) {
         problems.push(`policy "${name}" is given to ${roles.join(", ")}. Policies may only name authenticated (or service_role)`);
       }
+      // A rule that is just "true" lets every signed-in person do it to everyone's rows.
+      const table = qualified(new RegExp(`\\bon\\s+${QUALIFIED}`, "i").exec(st) ?? [], 1)[1];
+      const shared = isolation.some((e) => String(e.table).toLowerCase() === table && e.sharedRead);
+      const readOnly = /\bfor\s+select\b/i.test(head);
+      const narrows = /\bas\s+restrictive\b/i.test(head); // these can only take away, so "true" opens nothing
+      if (!narrows && /\b(?:using|with\s+check)\s*\(\s*\(*\s*true\s*\)/i.test(st) && !(shared && readOnly) && !(roles.length > 0 && roles.every((r) => r === "service_role"))) {
+        problems.push(`policy "${name}" allows everything (its rule is just "true"), so every signed-in person can use everyone's rows. Limit it to the owner: user_id = (select auth.uid())${readOnly ? '. If everyone may read this table, add "sharedRead": true to its line in supabase/isolation.json' : ""}`);
+      }
     }
   }
 

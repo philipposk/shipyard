@@ -11,7 +11,7 @@ Lighthouse (`verify --only lighthouse`) scores the first load of public pages. I
 | Tab or screen switch, first visit | skeleton under 100 ms, content under 1 s | same, skeleton counted separately |
 | Server response for one screen | under 300 ms to the first byte from the student's country | `curl -w "%{time_starttransfer}"` with the `RSC: 1` header |
 
-Measure at 390x844 with touch and 4x CPU slow-down in Playwright: that is roughly a mid-range phone. `tap-timing.mjs` (next to this file) does it: `node tap-timing.mjs <base url> <first path> "Tab A,Tab B,Tab A,Tab C"`. It prints, per tap, the highlight time, the content time, how many requests went out, and what element is really under the tap point (to find covers).
+Measure at 390x844 with touch and 4x CPU slow-down in Playwright: that is roughly a mid-range phone. `tap-timing.mjs` (next to this file) does it, run inside the app folder (it uses the app's own Playwright): `node tap-timing.mjs <base url> <first path> "Tab A,Tab B,Tab A,Tab C"`. It prints, per tap, the highlight time, the content time, how many requests went out, and what element is really under the tap point (to find covers). It exits 1 when a tap is over budget.
 
 ## Rule for reviews
 

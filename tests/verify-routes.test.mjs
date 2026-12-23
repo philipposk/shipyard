@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { check as routes, PAGES, signedOutApi } from '../scripts/verify/routes.mjs';
 import { check as protection } from '../scripts/verify/protection.mjs';
-import { startFake, APP_NAME } from './verify-helpers.mjs';
+import { listApiRoutes } from '../scripts/verify/api-routes.mjs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { startFake, tempDir, removeDir, APP_NAME } from './verify-helpers.mjs';
 
 async function withServer(t, opts) {
   const fake = await startFake(opts);
@@ -101,11 +104,35 @@ test('routes: a public page that redirects is reported with the destination path
   assert.doesNotMatch(r.problems.join('\n'), /next=/);
 });
 
-test('routes: OPTIONS 405 on sign-up is reported', async (t) => {
-  const fake = await withServer(t, { signupOptions: 405 });
-  const r = await routes(ctx(fake));
+test('routes: a sign-up that is blocked, broken or accepts anything is reported', async (t) => {
+  for (const [signupStatus, text] of [[405, /signup answered 405, so the route is missing or blocked/], [500, /answered 500 to a wrong address/], [200, /accepted "not-an-email"/]]) {
+    const r = await routes(ctx(await withServer(t, { signupStatus })));
+    assert.equal(r.ok, false);
+    assert.match(r.problems.join('\n'), text);
+  }
+});
+
+test('routes: every API route is opened without a login; one that answers is reported with its file', async (t) => {
+  const dir = await tempDir();
+  t.after(() => removeDir(dir));
+  const add = async (rel, code) => {
+    await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+    await writeFile(path.join(dir, rel), code);
+  };
+  await add('src/app/api/(data)/all-items/route.ts', 'export async function GET() {}');
+  await add('src/app/api/notes/[id]/route.ts', 'const GET = 1; export { GET };');
+  await add('src/app/api/send/route.ts', 'export async function POST() {}');
+  await add('src/app/api/health/route.ts', 'export async function GET() {}');
+  assert.deepEqual((await listApiRoutes(dir)).map((r) => [r.path, r.methods.join()]), [['/api/all-items', 'GET'], ['/api/health', 'GET'], ['/api/notes/[id]', 'GET'], ['/api/send', 'POST']]);
+  const fake = await withServer(t, { openRoutes: ['/api/all-items'] });
+  const r = await routes(ctx(fake, { appDir: dir }));
   assert.equal(r.ok, false);
-  assert.match(r.problems.join('\n'), /\/api\/auth\/signup: OPTIONS answered 405/);
+  assert.match(r.problems.join('\n'), /\/api\/all-items answers 200 to a visitor who is not signed in.*src\/app\/api\/\(data\)\/all-items\/route\.ts/);
+  assert.ok(!JSON.stringify(r).includes('private note'), 'the data itself is not repeated');
+  await add('.shipyard-verify.json', JSON.stringify({ publicApi: { '/api/all-items': 'a public list of opening hours' } }));
+  const allowed = await routes(ctx(fake, { appDir: dir }));
+  assert.equal(allowed.ok, true, JSON.stringify(allowed));
+  assert.match(allowed.warnings.join('\n'), /a public list of opening hours/);
 });
 
 test('routes: a leftover setup placeholder is reported', async (t) => {
@@ -123,8 +150,6 @@ test('routes: an unreachable app is reported in plain words', async () => {
 
 test('routes: app name is read from .shipyard-app.json when the profile has none', async (t) => {
   const fake = await withServer(t);
-  const { tempDir, removeDir } = await import('./verify-helpers.mjs');
-  const { writeFile } = await import('node:fs/promises');
   const dir = await tempDir();
   t.after(() => removeDir(dir));
   await writeFile(`${dir}/.shipyard-app.json`, JSON.stringify({ slug: 'x', name: APP_NAME }));
