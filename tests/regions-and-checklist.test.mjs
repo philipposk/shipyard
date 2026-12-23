@@ -69,3 +69,10 @@ test('the public pages open on your own computer before there is a database, and
   assert.match(block, /process\.env\.NODE_ENV === "development" && isPublic\(pathname\) && !pathname\.startsWith\("\/api\/"\)/);
   assert.match(block, /status: 503/);
 });
+
+test('facts-age reads the "checked" dates in the skills', async () => {
+  const { checkedDates } = await import('../scripts/facts-age.mjs');
+  const now = Date.parse('2026-12-23T00:00:00Z');
+  assert.deepEqual(checkedDates('Live-checked on 8 Nov 2026. Prices (checked on x.com, 16 Oct 2026; look again)', now).map((d) => d.days), [45, 68]);
+  assert.deepEqual(checkedDates('Nothing dated here, 2026.', now), []);
+});
