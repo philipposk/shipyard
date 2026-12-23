@@ -23,7 +23,7 @@ export function defaultProfile() {
       stripe: { ok: false, mode: 'test' },
     },
     defaults: { design: '', layout: 'bottom-nav', pwa: true, phoneApps: false, budgetMode: true },
-    company: { legalName: '', address: '', contactEmail: '', phone: '', vatId: '' },
+    company: { legalName: '', address: '', contactEmail: '', phone: '', vatId: '', registrationNumber: '' },
     domain: { choice: 'none', name: '' },
     setup: { step: STEP_IDS[0], done: [], updatedAt: '' },
     apps: [],
@@ -147,6 +147,14 @@ export function parseValue(value) {
   return value;
 }
 
+/** Settings that are not in the defaults because most people never have them. */
+const EXTRA_PATHS = new Set(['accounts.vercel.plan', 'accounts.supabase.region', 'defaults.region']);
+
+/** Can this path be set by hand? True for every known setting, and for anything already saved in this profile. */
+export function isKnownPath(profile, dotted) {
+  return EXTRA_PATHS.has(splitPath(dotted).join('.')) || getPath(defaultProfile(), dotted) !== undefined || getPath(profile, dotted) !== undefined;
+}
+
 /** Set a value at "a.b.c" (creates missing objects). Changes and returns `profile`. */
 export function setPath(profile, dotted, value) {
   const keys = splitPath(dotted);
@@ -160,6 +168,11 @@ export function setPath(profile, dotted, value) {
   // A field that holds text keeps text: a VAT number or a phone number is not a number to count with.
   const isText = typeof value === 'string' && typeof getPath(defaultProfile(), dotted) === 'string';
   const parsed = parseValue(value);
+  // A list written as words: "en,el" or "en el" is ['en', 'el'].
+  if (Array.isArray(getPath(defaultProfile(), dotted)) && typeof parsed === 'string') {
+    cur[last] = parsed.split(/[\s,]+/).filter(Boolean);
+    return profile;
+  }
   cur[last] = isText && (typeof parsed === 'number' || typeof parsed === 'boolean') ? value.trim() : parsed;
   return profile;
 }

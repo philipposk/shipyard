@@ -9,8 +9,8 @@ import { run } from './lib/run.mjs';
 import { loadProfile, updateProfile, getApp, upsertApp } from './lib/profile.mjs';
 import { loadPreset, listPresetIds, saveCustomLook, LookError } from './design/presets.mjs';
 import { validateTokens, autoFix } from './design/validate.mjs';
-import { normalizeTokens, isObject, summarize, withDefaults } from './design/tokens.mjs';
-import { planFiles, writePlanned, DesignFileError, FILES } from './design/write-files.mjs';
+import { WORDS, normalizeTokens, isObject, summarize, withDefaults } from './design/tokens.mjs';
+import { planFiles, writePlanned, fingerprints, DesignFileError, FILES } from './design/write-files.mjs';
 import { readLayout } from './design/layout-file.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -31,7 +31,8 @@ Options:
   --source <kind>     where the look came from: preset, screenshot, url, design-md
   --fix               repair small readability problems (grey text too light, and so on) automatically
   --set-default       use this look for your next apps too
-  --keep-layout       keep the app's current menu style (bottom tabs, sidebar or top links)
+  --keep-layout       keep the app's current menu (bottom tabs, sidebar or top links). The rest of the look is applied,
+                      its homepage style too
   --languages <list>  languages the app uses, like en,el (decides which letters the fonts must have)
   --dry-run           show what would change, change nothing
   --no-icons          do not redraw the app icons
@@ -40,7 +41,8 @@ Options:
 
 Changes: src/app/globals.css (the marked colour and shape blocks only), src/lib/theme.ts, src/lib/fonts.ts,
 the LAYOUT line in src/lib/constants.ts, public/manifest.webmanifest, DESIGN.md and .shipyard-app.json.
-Running it twice gives the same result.
+Running it twice gives the same result. In DESIGN.md only the marked part is replaced. A file you changed by hand is
+copied to .shipyard/design/before/ first, and the output says so.
 Exit code: 0 done, 1 could not apply, 2 wrong options.
 `;
 
@@ -142,10 +144,18 @@ export async function applyDesign({
   }
 
   // 3. plan every file (fails before anything is written if the app lacks the colour markers)
-  const appliedAt = now.toISOString();
-  const plan = await planFiles(appDir, tokens, {
-    languages, appName: config.name ?? config.slug, source: effectiveSource, date: dateOnly(appliedAt),
+  const planOn = (at) => planFiles(appDir, tokens, {
+    languages, appName: config.name ?? config.slug, source: effectiveSource, date: dateOnly(at), written: config.design?.written,
   });
+  // the same look again changes nothing, not even the date
+  const before = config.design?.id === tokens.id && !Number.isNaN(Date.parse(config.design?.appliedAt)) ? config.design.appliedAt : null;
+  let appliedAt = before ?? now.toISOString();
+  let plan = await planOn(appliedAt);
+  if (before && plan.files.some((f) => f.changed)) {
+    appliedAt = now.toISOString();
+    plan = await planOn(appliedAt);
+  }
+  const menuChange = plan.menu.from && plan.menu.from !== plan.menu.to ? plan.menu : null;
 
   const summary = {
     ok: true, applied: !dryRun, dryRun, id: tokens.id, name: tokens.name, source: effectiveSource,
@@ -153,14 +163,19 @@ export async function applyDesign({
     layout: tokens.layout, type: tokens.type,
     files: plan.files.map((f) => ({ file: f.rel, status: f.created ? 'created' : f.changed ? 'changed' : 'unchanged' })),
     tokenChanges: { light: plan.vars.light, dark: plan.vars.dark, shape: plan.vars.shape },
-    icons: 'skipped',
+    icons: 'skipped', editedByHand: plan.edited, menuChange,
   };
   if (dryRun) return summary;
 
   // 4. write
+  for (const rel of plan.edited) {
+    const kept = path.join(appDir, '.shipyard', 'design', 'before', path.basename(rel));
+    await mkdir(path.dirname(kept), { recursive: true });
+    await atomicWrite(kept, plan.files.find((f) => f.rel === rel).before);
+  }
   await writePlanned(plan.files);
   const design = { source: effectiveSource, id: tokens.id, name: tokens.name, appliedAt };
-  await writeAppConfig(appDir, { ...config, layout: tokens.layout.nav, design });
+  await writeAppConfig(appDir, { ...config, layout: tokens.layout.nav, design: { ...design, written: fingerprints(plan.files) } });
   await mkdir(path.join(appDir, '.shipyard', 'design'), { recursive: true });
   await atomicWrite(path.join(appDir, '.shipyard', 'design', 'applied.tokens.json'), `${JSON.stringify(tokens, null, 2)}\n`);
 
@@ -231,6 +246,12 @@ export async function main(args) {
   for (const note of r.notes) log.warn(note);
   for (const change of r.fixed) log.warn(`Fixed: ${change}.`);
   for (const w of r.warnings) log.warn(w);
+  if (r.menuChange) log.warn(`The menu ${r.dryRun ? 'would change' : 'changed'} from ${WORDS.nav[r.menuChange.from]} to ${WORDS.nav[r.menuChange.to]}. ${r.dryRun ? 'Use --keep-layout to keep it.' : `To put it back: set-layout.mjs <app-folder> ${r.menuChange.from}.`}`);
+  if (r.editedByHand.length) {
+    log.warn(r.dryRun
+      ? `Changed by hand since the last look, and would be overwritten: ${r.editedByHand.join(', ')}.`
+      : `These had changes made by hand that the new look replaced: ${r.editedByHand.join(', ')}. The old versions are in .shipyard/design/before/. Put back what should stay.`);
+  }
 
   const changed = r.files.filter((f) => f.status !== 'unchanged').map((f) => f.file);
   if (r.dryRun) {

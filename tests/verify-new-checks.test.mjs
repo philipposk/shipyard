@@ -47,6 +47,7 @@ test('a new app passes every offline check with every preset look, without a sin
     const text = await readFile(path.join(dir, rel), 'utf8');
     await put(dir, rel, text.replaceAll('<APP_SLUG>', 'tea').replaceAll('<APP_NAME>', 'Tea Shop').replaceAll('<APP_LAYOUT>', 'bottom-nav'));
   }
+  await writeFile(path.join(dir, 'public', 'og-image.png'), 'this app has its own share picture');
   const ctx = { appDir: dir, url: null, app: null, secrets: new Map() };
   for (const check of [proxy, database]) {
     const r = await check(ctx);
@@ -145,7 +146,7 @@ test('private pages and API routes on the public list are found', () => {
 test('a matcher that leaves out the API is found; the one in the template is fine', async () => {
   const src = await readFile(path.join(TEMPLATE, 'src/proxy.ts'), 'utf8');
   assert.deepEqual(matcherGaps(src), []);
-  assert.deepEqual(matcherGaps(src.replace('/((?!_next/static', '/((?!api|_next/static')), ['/api/profile', '/api/any-route']);
+  assert.deepEqual(matcherGaps(src.replace('"/api/:path*",', '').replace('/((?!_next/static', '/((?!api|_next/static')), ['/api/profile', '/api/any-route']);
   assert.deepEqual(matcherGaps('export const config = { matcher: ["/dashboard/:path*"] };'), []);
 });
 

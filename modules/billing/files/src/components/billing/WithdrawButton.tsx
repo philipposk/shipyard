@@ -6,6 +6,7 @@ import { useState } from "react";
 export function WithdrawButton() {
   const [step, setStep] = useState<"idle" | "ask" | "busy" | "done">("idle");
   const [emailed, setEmailed] = useState(false);
+  const [refunded, setRefunded] = useState(false);
   const [error, setError] = useState("");
 
   async function withdraw() {
@@ -16,6 +17,7 @@ export function WithdrawButton() {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setEmailed(Boolean(data.emailed));
+        setRefunded(Boolean(data.refunded));
         setStep("done");
         return;
       }
@@ -28,8 +30,11 @@ export function WithdrawButton() {
 
   if (step === "done") {
     return (
-      <p role="status" className="m-0">
-        Your withdrawal is received and your plan has ended. You get back what you paid, minus the days you used, within 14 days.
+      <p role="status">
+        Your withdrawal is received and your plan has ended.
+        {refunded
+          ? " What you paid, minus the days you used, is on its way back to your card."
+          : " You get back what you paid, minus the days you used, within 14 days."}
         {emailed ? " We sent you an email as confirmation." : " Keep this message as your confirmation."}
       </p>
     );
@@ -45,7 +50,7 @@ export function WithdrawButton() {
 
   return (
     <div className="space-y-2">
-      <p className="m-0">
+      <p>
         This ends your plan now. You pay only for the days you used and get the rest back. This cannot be undone.
       </p>
       <div className="flex flex-wrap gap-2">

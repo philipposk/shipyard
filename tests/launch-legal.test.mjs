@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { generateLegal } from '../scripts/launch/legal-run.mjs';
+import { generateLegal, unknownKeys, customService } from '../scripts/launch/legal-run.mjs';
 import { parseLegalFile, lintLegalContent } from '../scripts/launch/legal-core.mjs';
 import { loadServices } from '../scripts/launch/common.mjs';
 import { tempApp, readConfig, fakeProfile } from './launch-helpers.mjs';
@@ -55,7 +55,7 @@ test('profile 2, billing + newsletter + OpenAI: payments, withdrawal, email list
   assert.equal(r.withdrawalText, true);
   assert.deepEqual(r.services.map((s) => s.id), ['supabase', 'vercel', 'resend', 'stripe', 'openai']);
   const c = parseLegalFile(await read(app.dir));
-  assert.deepEqual(ids(c.terms), ['the-service', 'your-account', 'fair-use', 'your-content', 'ai-features', 'subscriptions-and-payments', 'right-to-withdraw', 'free-plan', 'availability', 'liability', 'governing-law', 'changes-to-terms', 'contact-us']);
+  assert.deepEqual(ids(c.terms), ['the-service', 'your-account', 'fair-use', 'your-content', 'ai-features', 'subscriptions-and-payments', 'right-to-withdraw', 'withdrawal-form', 'free-plan', 'availability', 'liability', 'governing-law', 'changes-to-terms', 'contact-us']);
   assert.ok(ids(c.privacy).includes('email-updates'));
   assert.match(sectionText(c.terms, 'subscriptions-and-payments'), /9\.00|9,00|€9/);
   assert.match(sectionText(c.terms, 'subscriptions-and-payments'), /cancel/i);
@@ -138,11 +138,11 @@ test('the launch record is saved for the settings page, and the result says it i
 
 // ---------------------------------------------------------------- services.json
 
-test('services.json: every service has the fields the privacy policy needs, and the ten expected ones exist', async () => {
+test('services.json: every service has the fields the privacy policy needs, and every service Shipyard has a guide for is there', async () => {
   const cat = await loadServices();
   assert.match(cat.verifiedAt, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(!Number.isNaN(Date.parse(cat.verifiedAt)));
-  assert.deepEqual(cat.services.map((s) => s.id).sort(), ['google', 'openai', 'openrouter', 'posthog', 'resend', 'sentry', 'stripe', 'supabase', 'upstash', 'vercel']);
+  assert.deepEqual(cat.services.map((s) => s.id).sort(), ['anthropic', 'brave', 'deepgram', 'elevenlabs', 'gemini', 'google', 'groq', 'inworld', 'mistral', 'nvidia', 'openai', 'openrouter', 'posthog', 'resend', 'sentry', 'serpapi', 'serper', 'stripe', 'supabase', 'upstash', 'vercel']);
   assert.equal(new Set(cat.services.map((s) => s.id)).size, cat.services.length, 'ids are unique');
   for (const s of cat.services) {
     for (const f of ['id', 'name', 'purpose', 'dataShared', 'location', 'privacyUrl', 'role']) assert.ok(typeof s[f] === 'string' && s[f].trim(), `${s.id}.${f}`);
@@ -168,4 +168,82 @@ test('services.json: Upstash names standard contractual clauses (its DPA does), 
   const row = table.rows.find((r) => r[0] === 'Upstash');
   assert.ok(row, 'Upstash is listed');
   assert.match(row.join(' | '), /standard contractual clauses and the EU-US Data Privacy Framework/);
+});
+
+test('every key the build guide offers belongs to a known service', async () => {
+  const guide = await readFile(new URL('../skills/new-app/references/ai-and-keys.md', import.meta.url), 'utf8');
+  const known = new Set((await loadServices()).services.flatMap((s) => s.detectedBy.env));
+  const line = guide.split('\n').find((l) => l.startsWith('Keys an app can use'));
+  const names = [...line.matchAll(/`([A-Z][A-Z0-9_]*_API_KEY)`/g)].map((m) => m[1]);
+  assert.ok(names.length >= 9);
+  assert.deepEqual(names.filter((n) => !known.has(n)), []);
+});
+
+test("Shipyard's own error log is described as it is, and Sentry is named only when the app uses it", async (t) => {
+  const { app, run } = await make(t, { modules: ['errors'] }, {}, { withPlans: false });
+  await run();
+  const text = await read(app.dir);
+  assert.doesNotMatch(text, /Sentry/);
+  assert.match(text, /in our own database/);
+  assert.match(text, /Error records: 90 days/);
+});
+
+test('an AI service, a voice service and a search service all end up in the policy', async (t) => {
+  const { app, run } = await make(t, { modules: [], env: ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPGRAM_API_KEY', 'BRAVE_API_KEY', 'NEXT_PUBLIC_GOOGLE_CLIENT_ID'] }, {}, { withPlans: false });
+  const r = await run();
+  assert.deepEqual(r.services.map((s) => s.id), ['supabase', 'vercel', 'google', 'anthropic', 'gemini', 'deepgram', 'brave']);
+  assert.deepEqual(r.unknownKeys, []);
+  assert.ok(r.warnings.some((w) => /unpaid Google AI key/.test(w)));
+  const c = parseLegalFile(await read(app.dir));
+  assert.match(sectionText(c.privacy, 'what-we-collect'), /web search in the app: the words you search for. They are sent to Brave Search/);
+  assert.match(sectionText(c.terms, 'ai-features'), /Anthropic, Google Gemini and Deepgram/);
+});
+
+test('a key of an unknown company is a loud warning until it is described or ruled out, and the answer is remembered', async (t) => {
+  const { app, run } = await make(t, { modules: [], env: ['WEATHER_API_KEY', 'INTERNAL_TOKEN', 'SUPABASE_ACCESS_TOKEN'] }, {}, { withPlans: false });
+  const first = await run();
+  assert.deepEqual(first.unknownKeys, ['INTERNAL_TOKEN', 'WEATHER_API_KEY']);
+  assert.match(first.warnings.join('\n'), /NOT complete.*WEATHER_API_KEY/);
+  await run({ notServices: ['INTERNAL_TOKEN'], service: { name: 'Acme Weather', purpose: 'Looks up the weather', dataShared: 'The place you choose', location: 'Norway', privacyUrl: 'https://acme.example/privacy', env: ['WEATHER_API_KEY'] } });
+  const later = await run();
+  assert.deepEqual(later.unknownKeys, []);
+  assert.ok(later.services.some((s) => s.id === 'acme-weather'));
+  assert.match(await read(app.dir), /Acme Weather/);
+  const config = await readConfig(app.dir);
+  assert.deepEqual(await unknownKeys({ catalogue: await loadServices(), config, appDir: app.dir }), []);
+  assert.throws(() => customService({ name: 'X', privacyUrl: 'https://x.example' }), /purpose, dataShared, location/);
+});
+
+test('choices from an earlier run are used again, and the real place of the database wins over the profile', async (t) => {
+  const { app, run } = await make(t, { modules: [], supabaseRegion: 'us-west-2' }, { owner: { country: 'US' }, accounts: { supabase: { region: 'eu-central-1' } } }, { withPlans: false });
+  await run({ minAge: 18, also: ['posthog'], governingLaw: 'the State of Texas' });
+  const text = await read(app.dir);
+  assert.match(text, /Oregon/);
+  const again = await run();
+  assert.equal(again.changed, false, 'a run without options keeps them');
+  assert.match(text, /State of Texas/);
+  assert.match(text, /at least 18/);
+  const less = await run({ without: ['posthog'] });
+  assert.ok(!less.services.some((s) => s.id === 'posthog'), 'the newest choice wins');
+  assert.doesNotMatch((await run({ country: 'GR' })).warnings.join('\n'), /Texas/);
+  assert.doesNotMatch(await read(app.dir), /Texas/, 'the law of another country is not carried along');
+});
+
+test('an app that shares its logins with other apps does not promise to delete the login', async (t) => {
+  const { app, run } = await make(t, { modules: [], shared: true }, {}, { withPlans: false });
+  await run();
+  const c = parseLegalFile(await read(app.dir));
+  assert.match(sectionText(c.privacy, 'how-long-we-keep-it'), /Your login .* so it stays\. To have the login removed too, write to/);
+  assert.doesNotMatch(await read(app.dir), /It removes your account and your content/);
+});
+
+test('selling: the withdrawal form and the registration number are on the page, and yen are read out right', async (t) => {
+  const { app, run } = await make(t, { modules: ['billing'] }, { company: { legalName: 'Tea Ltd', address: '1 Tea St', contactEmail: 'hi@tea.example', phone: '12345678', registrationNumber: '12 34 56 78' } });
+  const file = path.join(app.dir, 'src/lib/billing/plans.ts');
+  await writeFile(file, (await readFile(file, 'utf8')).replace(/"currency": "EUR"/g, '"currency": "JPY"'));
+  const r = await run();
+  const c = parseLegalFile(await read(app.dir));
+  assert.match(sectionText(c.terms, 'withdrawal-form'), /I hereby give notice that I withdraw/);
+  assert.match(sectionText(c.privacy, 'who-we-are'), /registration number: 12 34 56 78/);
+  assert.match(r.readback.join('\n'), /is 900 JPY per month/);
 });

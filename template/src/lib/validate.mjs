@@ -35,18 +35,26 @@ export function normalizeItemTitle(value) {
 }
 
 /**
- * Cleans the profile form. Returns `{ value }` or `{ error }` in plain English.
+ * Cleans the profile form. Returns `{ value }` or `{ error }` in plain English. A field that was not sent is not in
+ * `value`, so saving one field can never empty another. Use the same idea for every edit form.
  * @param {unknown} input
- * @returns {{ value: { display_name: string, bio: string } } | { error: string }}
+ * @returns {{ value: { display_name?: string, bio?: string } } | { error: string }}
  */
 export function parseProfileInput(input) {
   const body = input && typeof input === "object" ? /** @type {Record<string, unknown>} */ (input) : {};
-  const displayName = typeof body.display_name === "string" ? body.display_name.trim() : "";
-  const bio = typeof body.bio === "string" ? body.bio.trim() : "";
-  if (!displayName) return { error: "Enter a display name." };
-  if (displayName.length > MAX_DISPLAY_NAME_LENGTH) {
-    return { error: `Keep your display name under ${MAX_DISPLAY_NAME_LENGTH} characters.` };
+  /** @type {{ display_name?: string, bio?: string }} */
+  const value = {};
+  if (body.display_name !== undefined || body.bio === undefined) {
+    value.display_name = typeof body.display_name === "string" ? body.display_name.trim() : "";
+    if (!value.display_name) return { error: "Enter a display name." };
+    if (value.display_name.length > MAX_DISPLAY_NAME_LENGTH) {
+      return { error: `Keep your display name under ${MAX_DISPLAY_NAME_LENGTH} characters.` };
+    }
   }
-  if (bio.length > MAX_BIO_LENGTH) return { error: `Keep your bio under ${MAX_BIO_LENGTH} characters.` };
-  return { value: { display_name: displayName, bio } };
+  if (body.bio !== undefined) {
+    if (typeof body.bio !== "string") return { error: "Write your bio as text." };
+    value.bio = body.bio.trim();
+    if (value.bio.length > MAX_BIO_LENGTH) return { error: `Keep your bio under ${MAX_BIO_LENGTH} characters.` };
+  }
+  return { value };
 }

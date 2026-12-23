@@ -4,12 +4,15 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { BRAND } from "@/lib/constants";
 import { renderNewsletterEmail } from "@/lib/newsletter/email-render.mjs";
+import { postalAddress } from "@/lib/newsletter/sender";
 
 interface SendRecord {
   id: string;
   subject: string;
   test: boolean;
   recipients: number;
+  waiting: number;
+  unsure: number;
   sent_at: string;
 }
 
@@ -44,7 +47,7 @@ function parseDraft(text: string): { subject: string; bodyMd: string } {
 export function NewsletterComposer({ adminEmail }: { adminEmail: string }) {
   // The saved draft lives in this browser, so it can only be read after the page has loaded (null until then).
   const saved = useSyncExternalStore<string | null>(noSubscribe, readDraftText, () => null);
-  if (saved === null) return <p className="m-0 muted">Loading…</p>;
+  if (saved === null) return <p className="muted">Loading…</p>;
   return <ComposerForm adminEmail={adminEmail} draft={parseDraft(saved)} />;
 }
 
@@ -52,9 +55,11 @@ function ComposerForm({ adminEmail, draft }: { adminEmail: string; draft: { subj
   const [state, setState] = useState<State | null>(null);
   const [subject, setSubject] = useState(draft.subject);
   const [bodyMd, setBodyMd] = useState(draft.bodyMd);
-  const [busy, setBusy] = useState<"" | "test" | "send">("");
+  const [busy, setBusy] = useState<string>("");
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [confirming, setConfirming] = useState(false);
+  // One id per update: pressing Send twice, or in two tabs with the same draft, is the same send.
+  const [sendId, setSendId] = useState(() => crypto.randomUUID());
 
   // Keep an unsent draft in this browser: a long update lost to a closed tab is painful to write again.
   useEffect(() => {
@@ -94,7 +99,7 @@ function ComposerForm({ adminEmail, draft }: { adminEmail: string; draft: { subj
 
   // The same code the server uses, so the preview is the email. Links point nowhere here.
   const preview = useMemo(
-    () => renderNewsletterEmail({ subject: subject || "(no subject)", bodyMd, unsubscribeUrl: "#", brandName: BRAND.name, settingsUrl: "#" }).html,
+    () => renderNewsletterEmail({ subject: subject || "(no subject)", bodyMd, unsubscribeUrl: "#", brandName: BRAND.name, settingsUrl: "#", postalAddress }).html,
     [subject, bodyMd],
   );
 
@@ -125,34 +130,57 @@ function ComposerForm({ adminEmail, draft }: { adminEmail: string; draft: { subj
     setBusy("");
   }
 
+  /** The answer of a real send in one or two sentences. */
+  function report(data: { sent?: number; waiting?: number; unsure?: number; error?: string | null; stopped?: string }) {
+    const parts = [`Sent to ${data.sent ?? 0}.`];
+    if (data.waiting) {
+      const why = data.stopped === "refused" ? `Your email provider stopped it (${data.error || "no reason given"}).` : "There was no time for the rest.";
+      parts.push(`${data.waiting} still to go. ${why} Press Continue under "Sent so far"${data.stopped === "refused" ? ", tomorrow if it is a daily limit" : ""}.`);
+    }
+    if (data.unsure) parts.push(`For ${data.unsure} the connection broke, so they may or may not have it. They are not mailed again.`);
+    setMessage({ text: parts.join(" "), error: Boolean(data.waiting || data.unsure) });
+  }
+
   async function sendToAll() {
     setMessage(null);
     setBusy("send");
     try {
-      const { res, data } = await post({ test: false, confirmCount: count });
+      const { res, data } = await post({ test: false, sendId, confirmCount: count });
       if (res.status === 409 && typeof data.subscribers === "number") setState((s) => (s ? { ...s, subscribers: data.subscribers } : s));
       if (!res.ok) throw new Error(data.error || "Could not send.");
-      setMessage({
-        text: data.failed ? `Sent to ${data.sent}. ${data.failed} did not go through (${(data.errors || [])[0] || "see your email provider"}).` : `Sent to ${data.sent}.`,
-        error: Boolean(data.failed),
-      });
-      // Clear the draft so the same update can not go out twice by accident. The list of sends keeps a copy.
+      report(data);
+      // The update is written down on the server with everyone who should get it, so the draft is done with.
       setSubject("");
       setBodyMd("");
-      void refresh();
+      setSendId(crypto.randomUUID());
     } catch (e) {
       setMessage({ text: e instanceof Error ? e.message : "Could not send.", error: true });
     }
+    void refresh();
+    setBusy("");
+  }
+
+  async function continueSend(id: string) {
+    setMessage(null);
+    setBusy(id);
+    try {
+      const { res, data } = await post({ continueId: id });
+      if (!res.ok) throw new Error(data.error || "Could not continue.");
+      report(data);
+    } catch (e) {
+      setMessage({ text: e instanceof Error ? e.message : "Could not continue.", error: true });
+    }
+    void refresh();
     setBusy("");
   }
 
   return (
     <div className="space-y-6">
-      <p className="m-0 muted">{state ? `${people} said yes to updates.` : "Loading…"}</p>
+      <p className="muted">{state ? `${people} said yes to updates.` : "Loading…"}</p>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="card card-pad space-y-4" aria-labelledby="compose-heading">
-          <h2 id="compose-heading" className="m-0">Write</h2>
+          <h2 id="compose-heading">Write</h2>
           <div>
             <label htmlFor="nl-subject" className="field-label">Subject</label>
             <input id="nl-subject" className="input" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} />
@@ -160,14 +188,15 @@ function ComposerForm({ adminEmail, draft }: { adminEmail: string; draft: { subj
           <div>
             <label htmlFor="nl-body" className="field-label">Message</label>
             <textarea id="nl-body" className="input" rows={14} value={bodyMd} onChange={(e) => setBodyMd(e.target.value)} />
-            <p className="m-0 mt-2 text-sm muted"># Heading, **bold**, *italic*, [link](https://example.com), - list item</p>
+            <p className="mt-2 text-sm muted"># Heading, **bold**, *italic*, [link](https://example.com), - list item</p>
           </div>
-          {message && <p className={message.error ? "form-error" : "m-0"} role={message.error ? "alert" : "status"}>{message.text}</p>}
+          {message && <p className={message.error ? "form-error" : undefined} role={message.error ? "alert" : "status"}>{message.text}</p>}
           {state && !state.emailConfigured && <p className="form-error" role="alert">Email sending is not set up yet.</p>}
           {state && state.emailConfigured && !state.senderConfigured && (
-            <p className="m-0 muted">Sending to everyone is off until you verify your domain. You can still send yourself a test.</p>
+            <p className="muted">Sending to everyone is off until you verify your domain. You can still send yourself a test.</p>
           )}
-          {state && state.senderConfigured && count === 0 && <p className="m-0 muted">Nobody has said yes to updates yet.</p>}
+          {state && state.senderConfigured && count === 0 && <p className="muted">Nobody has said yes to updates yet.</p>}
+          {!postalAddress && <p className="muted">The emails carry no postal address yet. Many countries ask for one: fill in your details for the legal pages.</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-secondary" onClick={() => void sendTest()} disabled={!ready || Boolean(busy) || !state?.emailConfigured}>
               {busy === "test" ? "Sending…" : "Send a test to me"}
@@ -184,20 +213,27 @@ function ComposerForm({ adminEmail, draft }: { adminEmail: string; draft: { subj
         </section>
 
         <section className="card card-pad space-y-4" aria-labelledby="preview-heading">
-          <h2 id="preview-heading" className="m-0">Preview</h2>
+          <h2 id="preview-heading">Preview</h2>
           <iframe title="Email preview" sandbox="" srcDoc={preview} className="w-full border-0 rounded-[var(--radius-sm)]" style={{ height: 520 }} />
         </section>
       </div>
 
       <section className="card" aria-labelledby="sends-heading">
-        <h2 id="sends-heading" className="card-pad m-0">Sent so far</h2>
+        <h2 id="sends-heading" className="card-pad">Sent so far</h2>
         {state && state.sends.length === 0 ? (
-          <p className="card-pad m-0 muted">Nothing sent yet.</p>
+          <p className="card-pad muted">Nothing sent yet.</p>
         ) : (
           state?.sends.map((send) => (
             <div key={send.id} className="list-row">
               <span className="grow break-words">{send.subject}{send.test ? " (test)" : ""}</span>
-              <span className="muted shrink-0">{send.recipients} sent</span>
+              <span className="muted shrink-0">
+                {send.recipients} sent{send.waiting ? `, ${send.waiting} to go` : ""}{send.unsure ? `, ${send.unsure} not sure` : ""}
+              </span>
+              {send.waiting > 0 && (
+                <button type="button" className="btn btn-secondary" disabled={Boolean(busy)} onClick={() => void continueSend(send.id)}>
+                  {busy === send.id ? "Sending…" : "Continue"}
+                </button>
+              )}
               <span className="muted shrink-0">{new Date(send.sent_at).toLocaleDateString("en-GB")}</span>
             </div>
           ))
@@ -207,7 +243,7 @@ function ComposerForm({ adminEmail, draft }: { adminEmail: string; draft: { subj
       <ConfirmModal
         open={confirming}
         title={`Send to ${people}?`}
-        message={`"${subject.trim()}" goes out now to ${people} who said yes. This cannot be undone.`}
+        message={`"${subject.trim()}" goes out now to ${people} who said yes. This cannot be undone.${count > 100 ? " Resend's free plan sends 100 emails a day: if it stops there, you can continue the next day." : ""}`}
         confirmLabel={`Send to ${count}`}
         danger
         onConfirm={sendToAll}

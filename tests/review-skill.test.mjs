@@ -23,7 +23,7 @@ test('the review skill starts with the which-app step and never stops on a gener
   assert.match(skill, /`general`[^\n]*Do not stop/);
   assert.match(skill, /`damaged`/);
   assert.match(skill, /INSTALL\.md/);
-  assert.match(skill, /\/shipyard:review/);
+  assert.match(skill, /^name: review$/m);
 });
 
 test('every reference, workflow and script the skill names exists', () => {

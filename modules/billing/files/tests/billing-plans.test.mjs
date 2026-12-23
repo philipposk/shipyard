@@ -74,6 +74,10 @@ test("formatPrice shows free, whole and part prices", () => {
   assert.equal(formatPrice(pro), "€9");
   assert.equal(formatPrice({ ...pro, priceCents: 950 }), "€9.50");
   assert.equal(formatPrice({ ...pro, currency: "usd", priceCents: 1200 }), "$12");
+  assert.equal(formatPrice({ ...pro, currency: "JPY", priceCents: 900 }), "¥900");
+  assert.equal(formatPrice({ ...pro, currency: "KRW", priceCents: 12000 }), "₩12,000");
+  assert.equal(formatPrice({ ...pro, currency: "HUF", priceCents: 299000 }).replace(/\s/g, " "), "HUF 2,990");
+  assert.equal(formatPrice({ ...pro, currency: "KWD", priceCents: 2500 }).replace(/\s/g, " "), "KWD 2.500");
 });
 
 test("planForSubscription: paid only while the subscription gives access", () => {

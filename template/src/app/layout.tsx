@@ -23,7 +23,6 @@ export const metadata: Metadata = {
   openGraph: {
     title: BRAND.name,
     description: BRAND.description,
-    url: SITE_URL,
     siteName: BRAND.name,
     images: [{ url: "/og-image.png", width: 1200, height: 630, alt: BRAND.name }],
     type: "website",
@@ -34,10 +33,6 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: THEME_COLORS.light },
-    { media: "(prefers-color-scheme: dark)", color: THEME_COLORS.dark },
-  ],
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -46,7 +41,9 @@ export const viewport: Viewport = {
 // Runs before the page paints, so there is no flash of the wrong theme.
 // localStorage "theme" is "light", "dark" or "system" (follow the phone or computer setting).
 // When nothing is saved yet, the app's default look from src/lib/theme.ts is used.
-const themeScript = `(function(){try{var t=localStorage.getItem('theme')||'${DEFAULT_THEME}';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();`;
+// Inside the iPhone or Android app it sets data-phone-app, which hides links to the prices (globals.css).
+// It also colours the browser's own bar (theme-color) like the page. ThemeToggle keeps both in step afterwards.
+const themeScript = `(function(){try{var t=localStorage.getItem('theme')||'${DEFAULT_THEME}';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=document.createElement('meta');m.name='theme-color';m.content=d?'${THEME_COLORS.dark}':'${THEME_COLORS.light}';document.head.appendChild(m);if(/\\bShipyardPhoneApp\\b/.test(navigator.userAgent))document.documentElement.setAttribute('data-phone-app','');}catch(e){}})();`;
 
 // "<" is escaped so text from the app description can never close the script tag.
 const jsonLd = JSON.stringify({

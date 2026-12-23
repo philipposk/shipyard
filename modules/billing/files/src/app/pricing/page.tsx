@@ -2,19 +2,33 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { getIsAdmin, getSessionUser } from "@/lib/session";
-import { PLANS } from "@/lib/billing/plans";
+import { PLANS, paidPlans } from "@/lib/billing/plans";
 import { formatPrice, intervalLabel } from "@/lib/billing/plans-core.mjs";
 import { billingEnabled } from "@/lib/billing/stripe";
 import { getPlan } from "@/lib/billing/entitlement";
 import { PlanButton } from "@/components/billing/PlanButton";
 import { PortalButton } from "@/components/billing/PortalButton";
+import { inPhoneApp } from "@/lib/billing/phone-app";
 import { TestModeBanner } from "@/components/billing/TestModeBanner";
 
 export const metadata: Metadata = { title: "Pricing" };
 
 export default async function PricingPage() {
   const user = await getSessionUser();
-  const current = user ? await getPlan(user.id) : null;
+  const current = user ? await getPlan(user.id).catch(() => null) : null;
+
+  if (await inPhoneApp()) {
+    return (
+      <AppShell signedIn={Boolean(user)} userLabel={user?.email ?? undefined}>
+        <div className="page-header">
+          <h1 className="page-title">Your plan</h1>
+        </div>
+        <p>{current ? `You are on the ${current.name} plan.` : "Sign in to see your plan."}</p>
+        <p className="muted">Plans are not sold in the phone app.</p>
+      </AppShell>
+    );
+  }
+
   const enabled = billingEnabled();
   const admin = await getIsAdmin();
 
@@ -26,7 +40,7 @@ export default async function PricingPage() {
       <div className="space-y-4">
         <TestModeBanner />
         {!enabled && (
-          <p className="m-0 muted" role="status">
+          <p className="muted" role="status">
             Paid plans are not available yet.
             {admin ? " Finish the payments setup in Shipyard, then this page starts working." : ""}
           </p>
@@ -38,13 +52,13 @@ export default async function PricingPage() {
             return (
               <section key={plan.id} className="card card-pad flex flex-col gap-4" aria-labelledby={`plan-${plan.id}`}>
                 <div>
-                  <h2 id={`plan-${plan.id}`} className="m-0">{plan.name}</h2>
-                  <p className="m-0 mt-2">
+                  <h2 id={`plan-${plan.id}`}>{plan.name}</h2>
+                  <p className="mt-2">
                     <span className="text-3xl font-semibold">{formatPrice(plan)}</span>
                     {paid && <span className="muted"> a {intervalLabel(plan)}</span>}
                   </p>
                 </div>
-                <ul className="m-0 space-y-2 pl-5 list-disc grow">
+                <ul className="space-y-2 pl-5 list-disc grow">
                   {plan.freeQuota && <li>Up to {plan.freeQuota.amount} {plan.freeQuota.unit}</li>}
                   {plan.features.map((feature) => (
                     <li key={feature}>{feature}</li>
@@ -73,6 +87,7 @@ export default async function PricingPage() {
             );
           })}
         </div>
+        {paidPlans().length > 0 && <p className="muted">The price you see is the full price. Nothing is added when you pay.</p>}
       </div>
     </AppShell>
   );

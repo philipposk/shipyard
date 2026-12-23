@@ -20,6 +20,12 @@ export interface PreDeleteHook {
 }
 
 /**
+ * Storage buckets that hold people's files. Deleting an account does not touch Supabase Storage by itself, so list every
+ * bucket here, and always save a file under the person's own folder: `<user id>/photo.jpg`.
+ */
+export const USER_FILE_BUCKETS: string[] = [];
+
+/**
  * Hooks run in this order, one at a time. Modules append to the list (the billing module adds "cancel the
  * Stripe subscription"); Shipyard's add-module finds it by the name PRE_DELETE_HOOKS, so keep the name.
  * Rows in your own tables do not need a hook: a table that points at auth.users with

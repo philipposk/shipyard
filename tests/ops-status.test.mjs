@@ -44,6 +44,21 @@ test('nothing set up: every part says "not set up", nothing is broken, each has 
   assert.match(item(r, 'backup').next, /backup-export\.mjs/);
 });
 
+test('a health check that stopped running, or that GitHub switched off, is not a green tick', { skip: !haveGit }, async () => {
+  const app = await makeApp();
+  const f = fakes();
+  f.state.runs = [{ status: 'completed', conclusion: 'success', createdAt: '2026-09-20T12:17:00Z', url: 'https://github.com/x/runs/1' }];
+  await fullSetup(app, f);
+  const now = () => new Date('2026-12-22T13:00:00Z');
+  const old = item(await status(app, f, { now }), 'health');
+  assert.equal(old.status, 'warn');
+  assert.match(old.next, /gh workflow enable health\.yml/);
+  const run = async (cmd, args, o) => (args.some((a) => /actions\/workflows\/health\.yml/.test(a)) ? { code: 0, stdout: '{"state":"disabled_inactivity"}', stderr: '' } : f.run(cmd, args, o));
+  const off = item(await status(app, { ...f, run }, { now }), 'health');
+  assert.equal(off.status, 'fail');
+  assert.match(off.detail, /60 days/);
+});
+
 test('everything set up and working: all ok', { skip: !haveGit }, async () => {
   const app = await makeApp();
   const f = fakes();

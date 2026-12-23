@@ -13,9 +13,10 @@ import {
 } from './common.mjs';
 import { updateEnvFile, readEnvText } from './envfile.mjs';
 import { skillHint } from '../lib/agent.mjs';
+import { DEFAULT_REGION, regionForCountry, setAppRegion } from '../lib/regions.mjs';
 import { assertUnchanged, backfillHashesSql, isAlreadyApplied, migrationHash, sqlLiteral } from './shared-sql.mjs';
 
-export const DEFAULT_REGION = 'eu-central-1';
+export { DEFAULT_REGION };
 export const REF_RE = /^[a-z0-9]{20}$/;
 const REGION_RE = /^[a-z]{2}(?:-[a-z]+)+-\d+$/;
 const FREE_PLAN_ACTIVE_LIMIT = 2;
@@ -270,7 +271,7 @@ export async function provisionSupabase(opts, deps = {}) {
     throw new ProvisionError(`"${opts.region}" does not look like a Supabase region. Use something like eu-central-1 or us-east-1.`);
   }
 
-  const { orgId, region: profileRegion, app } = await profileFacts(profileApi, slug);
+  const { orgId, region: profileRegion, app, profile } = await profileFacts(profileApi, slug);
   if (!orgId) {
     throw new ProvisionError(`No Supabase organization is saved yet. Run ${skillHint('setup')} and finish the "supabase" step.`);
   }
@@ -322,7 +323,7 @@ export async function provisionSupabase(opts, deps = {}) {
       active = projects.filter((p) => countsAsActive(p) && (!orgOf(p) || freeOrgs.has(orgOf(p))));
       if (active.length >= FREE_PLAN_ACTIVE_LIMIT) throw freeLimitError(active, orgId);
     }
-    const region = opts.region || profileRegion || DEFAULT_REGION;
+    const region = opts.region || profileRegion || regionForCountry(profile.owner?.country);
     let project;
     try {
       project = await api.createProject(auth, { name: slug, organization_slug: orgId, region });
@@ -340,6 +341,8 @@ export async function provisionSupabase(opts, deps = {}) {
     await saveRef({ appDir, profileApi, slug, ref, shared, region: projectRegion });
     log.ok(`Created the project "${slug}" (${ref}) in ${region}.`);
   }
+
+  if (await setAppRegion(appDir, projectRegion)) log.ok(`vercel.json now runs the server next to the database (${projectRegion}).`);
 
   log.info('Waiting for the project to start (this can take a few minutes the first time)...');
   await api.waitHealthy(auth, ref, { timeoutMs: created ? 8 * 60_000 : 3 * 60_000 });

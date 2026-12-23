@@ -1,4 +1,5 @@
 [
   { "table": "items", "ownerColumn": "user_id" },
-  { "table": "profiles", "ownerColumn": "id" }
+  { "table": "profiles", "ownerColumn": "id" },
+  { "table": "rate_limits", "noOwner": "counts requests per caller, only the server reads or writes it" }
 ]

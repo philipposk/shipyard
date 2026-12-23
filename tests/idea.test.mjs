@@ -24,6 +24,7 @@ function fakeRun(gh) {
       if (args[0] === 'remote') return { code: 0, stdout: 'https://someone:secret-token@github.com/acme/salon-app.git\n', stderr: '' };
       return { code: 0, stdout: 'feature/booking\n', stderr: '' };
     }
+    if (args[1] === 'list') return { code: 0, stdout: JSON.stringify(fn.issues ?? []), stderr: '' };
     const next = gh.shift();
     return typeof next === 'function' ? next(args) : next;
   };
@@ -36,7 +37,7 @@ const appDir = () => {
   writeFileSync(path.join(dir, '.shipyard-app.json'), JSON.stringify({ slug: 'salon-app' }));
   return dir;
 };
-const ghCalls = (run) => run.calls.filter((c) => c.cmd === 'gh');
+const ghCalls = (run) => run.calls.filter((c) => c.cmd === 'gh' && c.args[1] !== 'list');
 
 test('by default names only the Shipyard app, never the repository, branch or folder (the issue can be public)', async () => {
   const dir = appDir();
@@ -164,6 +165,36 @@ test('--send-saved removes the entry it filed, not an identical copy inside a da
     const left = readFileSync(ideasFile, 'utf8');
     assert.equal(left, `${good}My notes after it\n`);
     assert.equal(idea.parseSaved(left).length, 0, 'the damaged first copy is kept as it was, and not filed again');
+  } finally {
+    rmSync(ideasFile, { force: true });
+  }
+});
+
+test('--send-saved keeps an idea another session saves meanwhile, and does not file one GitHub already has', async () => {
+  const entry = (title) => idea.savedEntry({ title, body: `${title}\n`, date: '2026-12-23' });
+  writeFileSync(ideasFile, `${entry('Timed out')}${entry('Second')}`);
+  try {
+    const run = fakeRun([() => {
+      writeFileSync(ideasFile, `${readFileSync(ideasFile, 'utf8')}${entry('Saved meanwhile')}`);
+      return created;
+    }]);
+    run.issues = [{ title: 'Timed out', body: 'Timed out\r\n', url: 'https://github.com/philipposk/shipyard/issues/5' }];
+    const r = await idea.main({ _: [], 'send-saved': true }, { run });
+    assert.deepEqual(r.sent, ['https://github.com/philipposk/shipyard/issues/5', 'https://github.com/philipposk/shipyard/issues/77']);
+    assert.equal(ghCalls(run).length, 1, 'only the second idea was sent');
+    assert.deepEqual(idea.parseSaved(readFileSync(ideasFile, 'utf8')).map((e) => e.title), ['Saved meanwhile']);
+  } finally {
+    rmSync(ideasFile, { force: true });
+  }
+});
+
+test('--send-saved takes each idea out as soon as it is filed, so a stopped run never files it twice', async () => {
+  const entry = (title) => idea.savedEntry({ title, body: `${title}\n`, date: '2026-12-23' });
+  writeFileSync(ideasFile, `${entry('One')}${entry('Two')}`);
+  try {
+    const run = fakeRun([created, () => { throw new Error('stopped'); }]);
+    await assert.rejects(idea.main({ _: [], 'send-saved': true }, { run }), /stopped/);
+    assert.deepEqual(idea.parseSaved(readFileSync(ideasFile, 'utf8')).map((e) => e.title), ['Two']);
   } finally {
     rmSync(ideasFile, { force: true });
   }

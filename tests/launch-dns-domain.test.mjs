@@ -117,6 +117,7 @@ test('isApexDomain and fallbackRecords: two-part endings like co.uk count as the
   assert.equal(isApexDomain('www.example.co.uk'), false);
   assert.deepEqual(fallbackRecords('example.com'), [{ type: 'A', name: '@', value: '76.76.21.21' }]);
   assert.deepEqual(fallbackRecords('app.example.com'), [{ type: 'CNAME', name: 'app', value: 'cname.vercel-dns.com' }]);
+  assert.deepEqual(fallbackRecords('app.example.co.uk'), [{ type: 'CNAME', name: 'app', value: 'cname.vercel-dns.com' }]);
   assert.deepEqual(fallbackRecords('a.b.example.com'), [{ type: 'CNAME', name: 'a.b', value: 'cname.vercel-dns.com' }]);
 });
 
@@ -163,6 +164,12 @@ test('domainsAdd: added, already added, needs a proof of ownership, and plain fa
   assert.deepEqual([needs.ok, needs.needsVerification], [false, true]);
   const other = await domainsAdd({ domain: 'tea.example', project: 'p', run: async () => ({ code: 1, stdout: '', stderr: 'Error: rate limited' }) });
   assert.deepEqual([other.ok, other.error], [false, 'Error: rate limited']);
+  const taken = await domainsAdd({ domain: 'tea.example', project: 'p', run: async () => ({ code: 1, stdout: '', stderr: "Error: Cannot add tea.example since it's already assigned to another project." }) });
+  assert.deepEqual([taken.ok, taken.otherProject], [false, true]);
+  assert.match(taken.error, /open the other project/);
+  let args;
+  await domainsAdd({ domain: 'www.tea.example', project: 'p', redirect: 'tea.example', run: async (_c, a) => { args = a.join(' '); return { code: 0, stdout: '', stderr: '' }; } });
+  assert.match(args, /domains add www\.tea\.example p --redirect tea\.example --redirect-status-code 308/);
 });
 
 // ---------------------------------------------------------------- launch-domain --check, end to end with fakes
@@ -236,6 +243,25 @@ test('launch-domain --check: when DNS is wrong and the site is not Vercel, nothi
   });
   assert.deepEqual(calls.authUrls, []);
   assert.equal(vercel.set.length, 0);
+});
+
+const json = (body) => ({ ...reply(200), text: async () => JSON.stringify(body) });
+
+test('launch-domain --check: a domain that shows another app is not switched over', async (t) => {
+  const good = (n) => resolver(n, { a: { 'tea.example': ['76.76.21.21'] } });
+  const fetch = async (url) => (String(url).endsWith('/api/health') ? json({ ok: true, app: 'old-shop' }) : reply(200));
+  const { calls, vercel, run } = await domainRun(t, { resolvers: [good('1.1.1.1'), good('8.8.8.8')], fetch });
+  await assert.rejects(run, (e) => e.data.reason === 'other-site' && /old-shop/.test(e.message));
+  assert.deepEqual(calls.authUrls, []);
+  assert.equal(vercel.set.length, 0);
+});
+
+test('launch-domain --check: when this app says its name there, nothing is doubted; when nobody does, it says so', async (t) => {
+  const good = (n) => resolver(n, { a: { 'tea.example': ['76.76.21.21'] } });
+  const named = await domainRun(t, { resolvers: [good('1.1.1.1'), good('8.8.8.8')], fetch: async (url) => (String(url).endsWith('/api/health') ? json({ ok: true, app: 'tea-shop' }) : reply(200)) });
+  assert.deepEqual((await named.run()).warnings, []);
+  const silent = await domainRun(t, { resolvers: [good('1.1.1.1'), good('8.8.8.8')], fetch: async () => reply(200) });
+  assert.match((await silent.run()).warnings.join(), /could not prove/);
 });
 
 test('launch-domain without --check only adds the domain and prints the records', async (t) => {

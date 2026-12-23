@@ -42,8 +42,8 @@ export function redact(text) {
 }
 
 const STATUS_HELP = {
-  401: 'Supabase did not accept your access token. Make a new one at supabase.com/dashboard/account/tokens and paste it into your Shipyard keys file.',
-  403: 'Your Supabase token is not allowed to do that. Check that it belongs to the right account and organization.',
+  401: 'Supabase did not accept your access token. It may have expired (new tokens last a year at most). Make a new one at supabase.com/dashboard/account/tokens and paste it into your Shipyard keys file.',
+  403: 'Your Supabase token is not allowed to do that. A token made for some projects or some permissions only cannot be changed later: make a new one at supabase.com/dashboard/account/tokens for the whole organization (the setup skill lists the permissions).',
   404: 'Supabase could not find that project or organization.',
   429: 'Supabase says we are going too fast. Wait a minute and run it again.',
 };
@@ -57,6 +57,7 @@ function safeMessage(status, bodyText, path) {
   try {
     const parsed = JSON.parse(bodyText);
     if (parsed && typeof parsed.message === 'string') detail = parsed.message;
+    if (Array.isArray(parsed?.missing_permissions)) detail = `${detail} Missing: ${parsed.missing_permissions.map(String).join(', ')}`;
   } catch {
     // body was not JSON
   }

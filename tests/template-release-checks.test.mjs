@@ -11,11 +11,11 @@ const read = (rel) => readFileSync(path.join(TEMPLATE, rel), 'utf8');
 
 test('knip.json is valid and every file it names exists', () => {
   const knip = JSON.parse(read('knip.json'));
-  assert.match(knip.$schema, /knip@5/);
+  assert.match(knip.$schema, /knip@6/);
   for (const f of knip.ignore) assert.ok(existsSync(path.join(TEMPLATE, f)), f);
   for (const dep of knip.ignoreDependencies) assert.ok(dep in { ...JSON.parse(read('package.json')).devDependencies } || dep === 'postcss', dep);
   assert.deepEqual(knip.rules, { exports: 'warn', types: 'warn' });
-  assert.match(JSON.parse(read('package.json')).scripts.knip, /knip@5/);
+  assert.match(JSON.parse(read('package.json')).scripts.knip, /knip@6/);
 });
 
 test('docs/RELEASE-CHECKS.md covers the checks before a pull request, after a deploy, and the live voice test', () => {

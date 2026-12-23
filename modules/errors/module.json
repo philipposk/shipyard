@@ -10,16 +10,22 @@
     "src/app/global-error.tsx",
     "src/components/errors/ErrorScreen.tsx",
     "src/components/errors/ResolveButton.tsx",
+    "src/instrumentation.ts",
     "src/lib/errors/admin.ts",
     "src/lib/errors/client.ts",
     "src/lib/errors/core.mjs",
     "src/lib/errors/health.ts",
     "src/lib/errors/report.ts",
     "src/lib/errors/reporter.mjs",
+    "src/lib/errors/request-error.ts",
     "src/lib/errors/store.ts",
     "tests/errors-reporter.test.mjs",
     "tests/errors-scrub.test.mjs",
     "tests/errors-summary.test.mjs"
+  ],
+  "replaces": [
+    "src/app/error.tsx",
+    "src/app/global-error.tsx"
   ],
   "migrations": [
     "error_log.sql"

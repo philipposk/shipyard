@@ -207,13 +207,18 @@ export async function check(ctx) {
     problems.push('src/app/api/health/route.ts is missing');
   } else {
     const health = stripComments(await readFile(healthPath, 'utf8'));
-    if (!/head:\s*true/.test(health) || !/AbortSignal\.timeout/.test(health) || !/status:\s*503/.test(health)) {
+    if (/head:\s*true/.test(health)) {
+      problems.push('/api/health asks the database with head: true, and that says ok even when the table is missing. Use .select("id").limit(1) without head');
+    }
+    if (!/\.limit\(\s*1\s*\)|head:\s*true/.test(health) || !/AbortSignal\.timeout/.test(health) || !/status:\s*503/.test(health)) {
       problems.push('/api/health must read one row with a 5 second limit and answer 503 when that fails. Answering 200 without asking the database hides an outage');
     }
   }
-  const signInPath = path.join(srcDir, 'app', 'sign-in', 'page.tsx');
-  if (await exists(signInPath)) {
-    const signIn = stripComments(await readFile(signInPath, 'utf8'));
+  const signInDir = path.join(srcDir, 'app', 'sign-in');
+  if (await exists(path.join(signInDir, 'page.tsx'))) {
+    // The form may sit next to the page (sign-in-form.tsx) or inside it (apps made before 0.12).
+    const files = (await readdir(signInDir)).filter((f) => f.endsWith('.tsx'));
+    const signIn = stripComments((await Promise.all(files.map((f) => readFile(path.join(signInDir, f), 'utf8')))).join('\n'));
     if (!signIn.includes('AUTH_TIMEOUT_MESSAGE')) {
       problems.push('the sign-in page does not show AUTH_TIMEOUT_MESSAGE, so a stuck sign-in keeps spinning');
     }

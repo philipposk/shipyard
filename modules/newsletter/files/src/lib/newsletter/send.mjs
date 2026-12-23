@@ -43,60 +43,43 @@ export async function sendOne({ apiKey, from, message, fetchImpl = fetch }) {
   }
 }
 
+/** Refusals that waiting a second does not cure: the day's or month's allowance is used up. */
+const QUOTA = /daily_quota|monthly_quota/;
+
 /**
- * Sends many emails, one per person, 100 at a time, waiting between requests to stay inside Resend's rate limit.
- * A request that is refused for being too fast is tried again twice. `idempotencyKey` makes a repeated request safe.
+ * Sends up to 100 emails in one request, one per person. `idempotencyKey` makes a repeated request safe: Resend sends
+ * the same key only once, so a broken connection is simply tried again.
  * @param {{
  *   apiKey: string,
  *   from: string,
  *   messages: { to: string, subject: string, html: string, text?: string, headers?: Record<string, string> }[],
- *   idempotencyKey?: string,
+ *   idempotencyKey: string,
  *   fetchImpl?: typeof fetch,
  *   sleep?: (ms: number) => Promise<void>,
- *   pauseMs?: number,
  * }} input
- * @returns {Promise<{ ok: boolean, sent: number, failed: number, errors: string[] }>}
+ * @returns {Promise<{ outcome: import("./deliver.mjs").Outcome, error?: string }>}
  */
-export async function sendBatches({ apiKey, from, messages, idempotencyKey, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pauseMs = 600 }) {
-  let sent = 0;
-  let failed = 0;
-  const errors = [];
-  for (let start = 0, index = 0; start < messages.length; start += BATCH_SIZE, index++) {
-    const chunk = messages.slice(start, start + BATCH_SIZE);
-    if (index > 0) await sleep(pauseMs);
-    let outcome = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const res = await fetchImpl(`${API}/emails/batch`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-            ...(idempotencyKey ? { "Idempotency-Key": `${idempotencyKey}-${index}` } : {}),
-          },
-          body: JSON.stringify(chunk.map((m) => asMessage(from, m))),
-        });
-        if (res.ok) {
-          outcome = { ok: true };
-          break;
-        }
-        if (res.status === 429 && attempt < 2) {
-          await sleep(1500 * (attempt + 1));
-          continue;
-        }
-        outcome = { ok: false, error: await describeFailure(res) };
-        break;
-      } catch {
-        outcome = { ok: false, error: "Could not reach Resend" };
-        break;
-      }
-    }
-    if (outcome?.ok) sent += chunk.length;
-    else {
-      failed += chunk.length;
-      const message = outcome?.error ?? "Resend did not answer";
-      if (!errors.includes(message)) errors.push(message);
+export async function sendBatch({ apiKey, from, messages, idempotencyKey, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  if (messages.length > BATCH_SIZE) throw new Error(`At most ${BATCH_SIZE} emails fit in one request`);
+  /** @type {{ outcome: import("./deliver.mjs").Outcome, error?: string }} */
+  let last = { outcome: "unsure", error: "Could not reach Resend" };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(1500 * attempt);
+    try {
+      const res = await fetchImpl(`${API}/emails/batch`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(messages.map((m) => asMessage(from, m))),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (res.ok) return { outcome: "sent" };
+      const error = await describeFailure(res);
+      if (res.status >= 500 || res.status === 409) last = { outcome: "unsure", error };
+      else if (res.status === 429 && !QUOTA.test(error)) last = { outcome: "refused", error };
+      else return { outcome: "refused", error };
+    } catch {
+      last = { outcome: "unsure", error: "Could not reach Resend" };
     }
   }
-  return { ok: failed === 0, sent, failed, errors };
+  return last;
 }

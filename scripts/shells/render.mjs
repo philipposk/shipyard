@@ -67,6 +67,12 @@ export async function renderOffline(facts, targetUrl) {
   return fill(template, values);
 }
 
+/** Choices Apple refuses an app over. store-check fails until the line is ticked in STORE.md. */
+export const STORE_DECISIONS = {
+  google: 'Sign in with Apple is offered in the iPhone app, or Google sign-in is left out of it (Apple rule 4.8)',
+  billing: 'Paid plans: read Apple rule 3.1.1 and 3.1.3 and decide (the phone app shows no prices, or the plans are also sold with in-app purchase)',
+};
+
 export function renderStoreMd(facts, { appId, google }) {
   const { name, url, host } = facts;
   const subtitle = fitWords(facts.tagline || facts.description || name, 30) || fitWords(name, 30);
@@ -97,7 +103,7 @@ export function renderStoreMd(facts, { appId, google }) {
     `- **Privacy policy URL:** ${url}/privacy`,
     `- **Terms URL:** ${url}/terms`,
     `- **Marketing URL:** ${url}`,
-    `- **Support email:** ${facts.contactEmail}`,
+    ...(facts.contactEmail ? [`- **Support email:** ${facts.contactEmail}`] : []),
     `- **App id:** ${appId}`,
     '',
     '## Description',
@@ -141,7 +147,7 @@ export function renderStoreMd(facts, { appId, google }) {
     );
   }
   if (hasBilling) {
-    add('- Apple rule 3.1.1: digital things used inside an iPhone app usually must be sold with Apple in-app purchase. Read the current rule before you show prices in the iPhone app.');
+    add('- Apple rule 3.1.1: digital things used inside an iPhone app usually must be sold with Apple in-app purchase. The phone app therefore shows no prices and starts no payment. Apple may still ask why people who paid on the website can use their plan in the app (rule 3.1.3), so read the current rule.');
   }
   add(
     '',
@@ -149,6 +155,8 @@ export function renderStoreMd(facts, { appId, google }) {
     '',
     '- [ ] Apple Developer Program (99 USD a year) and Google Play Console (25 USD once) accounts',
     '- [ ] Screenshots from a real build, in the sizes the store consoles ask for',
+    ...(google ? [`- [ ] ${STORE_DECISIONS.google}`] : []),
+    ...(hasBilling ? [`- [ ] ${STORE_DECISIONS.billing}`] : []),
     '- [ ] Demo login for reviewers written into the review notes',
     '- [ ] App Privacy form and Data safety form filled in to match the privacy policy',
     '- [ ] Age rating and content rating questionnaires answered honestly',
@@ -177,7 +185,7 @@ App id: \`${appId}\`. It is the app's permanent name on phones. Do not change it
 
 ## Steps (you run these, ${agentName()} does not build the phone projects)
 
-1. Install what the phone tools need: Node 22 or newer. For iPhone: a Mac with Xcode. For Android: Android Studio.
+1. Install what the phone tools need: Node ${String(versions.nodeForCapacitor).replace(/\D/g, '')} or newer. For iPhone: a Mac with Xcode 27 or newer. For Android: Android Studio 2026.1.4 or newer.
 2. In this folder run \`npm install\`.
 3. Make the icon and splash picture from the app's icon: \`npm run icons\`. (Needs \`npm install\` to have run in the app folder one level up, and a browser for Playwright: \`npx playwright install chromium\` there.)
 4. Add the phone projects once:
@@ -202,7 +210,8 @@ Google does not allow sign-in inside an app's built-in browser. In the phone app
 
 - Edit the website, not this folder, to change what the app does.
 - If the website is down, people see the offline page in \`www/index.html\`.
-- Pinned versions are in \`package.json\`. Update them on purpose, one at a time.
+- The app loads the live website through Capacitor's \`server.url\` setting. Capacitor's own documentation says that setting is meant for development, not for a published app. It works, and it keeps the app in step with the website, but it is also why Apple may call the app "only a website".
+- Pinned versions are in \`package.json\`. \`store-check.mjs\` says when they fall behind. Moving to a new main version of Capacitor: follow the "Updating" page on capacitorjs.com, or delete the \`ios\` and \`android\` folders and make them again with steps 2 to 5.
 `;
 }
 
@@ -224,7 +233,7 @@ To try it against the app running on your own computer: \`SHIPYARD_DESKTOP_URL=h
 
 ## Make installers
 
-\`npm run dist:mac\` (on a Mac) or \`npm run dist:win\` (on Windows) makes an installer in \`dist/\`. Both are unsigned, so people see a warning the first time:
+\`npm run dist:mac\` (on a Mac) or \`npm run dist:win\` (on Windows) makes an installer in \`dist/\`. Neither carries a paid certificate, so people see a warning the first time:
 
 - macOS (version 15 and newer): the first time, open the app and let macOS refuse it, then go to System Settings > Privacy & Security, scroll down and press "Open Anyway". A downloaded unsigned app can also show as "damaged"; the same button fixes it. Signing and notarizing for everyone needs a paid Apple Developer account (99 USD a year).
 - Windows: SmartScreen says "unknown publisher". A code-signing certificate (paid) removes that.
@@ -242,9 +251,10 @@ GitHub then attaches the installers to a Release. On a private repository this u
 
 ## Good to know
 
+- Electron holds a whole browser, so an old version is a safety risk. Every few months run \`node add-shell.mjs <app folder> desktop\` from the Shipyard scripts folder (it raises the versions), then \`npm install\` here, and make a new release.
 - Google sign-in does not work inside a desktop window (Google blocks it). Use email and password in the desktop app.
 - If a feature needs the camera or microphone, add "media" to \`permissions\` in \`app.json\`. Everything not listed there is refused.
 - Microsoft Store: opening a developer account is free for individuals, but a store package needs its own steps. Mac App Store needs more work (sandboxing). Neither is set up here.
-- App id: \`${appId}\`. Pinned versions: Electron ${versions.desktop.electron}, electron-builder ${versions.desktop['electron-builder']}.
+- App id: \`${appId}\`. Versions when this was made: Electron ${versions.desktop.electron}, electron-builder ${versions.desktop['electron-builder']}.
 `;
 }

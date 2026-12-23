@@ -25,9 +25,11 @@ function inline(src) {
   const withSlots = src.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (whole, text, url) => {
     if (!/^(https?:\/\/|mailto:)/i.test(url)) return whole;
     links.push(`<a href="${esc(url)}" style="color:#2f6fdf">${emphasis(esc(text))}</a>`);
-    return ` ${links.length - 1} `;
+    // \u0001 can not be typed: markdownToHtml has removed every control character. A plain number here would be
+    // mixed up with the numbers in the text ("3 new recipes").
+    return `\u0001${links.length - 1}\u0001`;
   });
-  return emphasis(esc(withSlots)).replace(/ (\d+) /g, (_, i) => links[Number(i)] ?? "");
+  return emphasis(esc(withSlots)).replace(/\u0001(\d+)\u0001/g, (_, i) => links[Number(i)] ?? "");
 }
 
 const HEADING_STYLE = {
@@ -112,10 +114,11 @@ const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial
 
 /**
  * The whole email: styled body plus a footer that says why the person gets it and links to a one-click unsubscribe.
- * @param {{ subject: string, bodyMd: string, unsubscribeUrl: string, brandName: string, settingsUrl?: string }} input
+ * `postalAddress` is who sends it and where they are: the law in the US and other countries asks for it in every such email.
+ * @param {{ subject: string, bodyMd: string, unsubscribeUrl: string, brandName: string, settingsUrl?: string, postalAddress?: string }} input
  * @returns {{ html: string, text: string }}
  */
-export function renderNewsletterEmail({ subject, bodyMd, unsubscribeUrl, brandName, settingsUrl }) {
+export function renderNewsletterEmail({ subject, bodyMd, unsubscribeUrl, brandName, settingsUrl, postalAddress = "" }) {
   const settings = settingsUrl ? ` &middot; <a href="${esc(settingsUrl)}" style="color:#6b7280">Email settings</a>` : "";
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
@@ -126,10 +129,10 @@ ${markdownToHtml(bodyMd)}
 </div>
 <p style="max-width:560px;margin:14px auto 0;font-family:${FONT};font-size:12px;line-height:1.5;color:#6b7280;text-align:center">
 You are getting this because you asked for updates from ${esc(brandName)}.<br>
-<a href="${esc(unsubscribeUrl)}" style="color:#6b7280">Unsubscribe with one click</a>${settings}
+<a href="${esc(unsubscribeUrl)}" style="color:#6b7280">Unsubscribe with one click</a>${settings}${postalAddress ? `<br>\n${esc(postalAddress)}` : ""}
 </p>
 </div>
 </body></html>`;
-  const text = `${String(bodyMd || "").trim()}\n\n--\nYou are getting this because you asked for updates from ${brandName}.\nUnsubscribe with one click: ${unsubscribeUrl}\n`;
+  const text = `${String(bodyMd || "").trim()}\n\n--\nYou are getting this because you asked for updates from ${brandName}.\nUnsubscribe with one click: ${unsubscribeUrl}\n${postalAddress ? `${postalAddress}\n` : ""}`;
   return { html, text };
 }

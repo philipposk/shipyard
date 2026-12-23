@@ -163,6 +163,7 @@ test('almost the same main colour on a similar page is a warning, not a refusal'
 test('directionSentence', () => {
   assert.equal(directionSentence('b', 'Fake Planner'), 'Shipyard: use direction B for Fake Planner');
   assert.equal(directionSentence('a', ''), 'Shipyard: use direction A');
+  assert.equal(directionSentence('a', 'X', 'sidebar'), 'Shipyard: use direction A for X, with its menu (a menu on the left)');
 });
 
 async function pageFor(appName = 'My <App> & "Co"') {
@@ -182,7 +183,7 @@ test('the page: three directions, copy sentences, light and dark pictures, every
   assert.equal((html.match(/class="on-light"/g) ?? []).length, 6, 'a phone and a computer picture per direction');
   assert.equal((html.match(/class="on-dark"/g) ?? []).length, 6);
   for (const k of ['A', 'B', 'C']) {
-    assert.ok(html.includes(`data-copy="Shipyard: use direction ${k} for My &lt;App&gt; &amp; &quot;Co&quot;"`), k);
+    assert.ok(html.includes(`data-copy="Shipyard: use direction ${k} for My &lt;App&gt; &amp; &quot;Co&quot;, with its menu (`), k);
     assert.ok(html.includes(`>Use direction ${k}</button>`), k);
   }
   assert.ok(!html.includes('<script>alert(1)'), 'notes are escaped');

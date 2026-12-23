@@ -75,11 +75,16 @@ export function listUnsubscribeHeaders(apiUrl) {
  * In the starter sign-up mode anyone can make an account with any address (nothing is emailed), so a tick proves
  * nothing: someone could sign up as a stranger's address and tick the box. In verified mode the person had to open a
  * link sent to that address. A Google account also proves it.
- * @param {{ signupMode?: string, identities?: readonly { provider?: string }[] | null }} input
+ * An account can be older than the switch to verified, or come from another app in the same Supabase project that is
+ * still in starter mode. Those were confirmed by a server in the moment they were made; a person opens the link later.
+ * @param {{ signupMode?: string, user?: { identities?: readonly { provider?: string }[] | null, created_at?: string, email_confirmed_at?: string | null } | null }} input
  */
-export function emailIsProven({ signupMode, identities }) {
-  if (signupMode === "verified") return true;
-  return (identities ?? []).some((i) => i?.provider === "google");
+export function emailIsProven({ signupMode, user }) {
+  if ((user?.identities ?? []).some((i) => i?.provider === "google")) return true;
+  if (signupMode !== "verified") return false;
+  const made = Date.parse(user?.created_at ?? "");
+  const confirmed = Date.parse(user?.email_confirmed_at ?? "");
+  return Number.isFinite(made) && Number.isFinite(confirmed) && confirmed - made >= 3000;
 }
 
 /**

@@ -151,6 +151,9 @@ test('lock file: patch and minor steps pass; major, other registries and unreada
   assert.match(M.lockfileProblems(lock({ 'node_modules/x': entry('1.2.3') }), lock({ 'node_modules/x': entry('1.2.4', 'https://example.com/x.tgz') })).join(), /other than the npm registry/);
   assert.match(M.lockfileProblems(lock({}), lock({ 'node_modules/x': entry('1.0.0', 'https://example.com/x.tgz') })).join(), /other than the npm registry/);
   assert.match(M.lockfileProblems(null, lock({})).join(), /could not be read/);
+  assert.match(M.lockfileProblems(lock({}), lock({ 'node_modules/x': { ...entry('1.0.0'), hasInstallScript: true } })).join(), /x is a new package and runs its own script/);
+  assert.match(M.lockfileProblems(lock({ 'node_modules/x': entry('1.0.0') }), lock({ 'node_modules/x': { ...entry('1.0.1'), hasInstallScript: true } })).join(), /x is now a package that runs/);
+  for (const f of ['.npmrc', 'postcss.config.mjs', 'src/instrumentation.ts']) assert.ok(M.RISKY_PATHS.includes(f), f);
 });
 
 // ---------------------------------------------------------------------------------------------

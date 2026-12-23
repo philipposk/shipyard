@@ -32,7 +32,7 @@ export function replicaCss() {
 .rep{--px:calc(100cqw / 390);position:relative;overflow:hidden;width:100%;height:100%;background:var(--background);color:var(--foreground);font-family:var(--lf-body);font-size:calc(var(--basen) * var(--px));line-height:1.5;text-align:left;
 --radius:calc(var(--rn) * var(--px));--radius-sm:calc(var(--rsn) * var(--px));--h1:calc(var(--h1n) * var(--px));--h2:calc(var(--h2n) * var(--px));--h3:calc(var(--h3n) * var(--px));
 --space:calc(var(--spn) * var(--px));--pad-card:calc(var(--padn) * var(--px));--gap:calc(var(--gapn) * var(--px));--content-max:calc(var(--maxn) * var(--px));
---accent-soft:color-mix(in srgb,var(--accent) var(--softp,9%),var(--card))}
+--accent-soft:color-mix(in srgb,var(--accent) var(--softp,9%),var(--card));--accent-text:color-mix(in srgb,var(--accent) 72%,var(--foreground))}
 .rep-desktop{--px:calc(100cqw / 1024)}
 .rep-phone{--h1:calc(var(--h1pn) * var(--px))}
 .rep[data-shadow="soft"]{--shadow:0 ${U(6)} ${U(24)} rgba(0,0,0,var(--sha))}
@@ -53,10 +53,10 @@ export function replicaCss() {
 .rep .brand{display:flex;align-items:center;gap:${U(10)};font-family:var(--lf-heading);font-weight:700;font-size:${U(17)};min-width:0}
 .rep .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rep .mark{display:grid;place-items:center;width:${U(28)};height:${U(28)};flex:none;border-radius:${U(8)};background:var(--accent);color:var(--accent-contrast);font-weight:700;font-size:${U(14)};font-family:var(--lf-body)}
-.rep .avatar{display:grid;place-items:center;width:${U(32)};height:${U(32)};border-radius:50%;flex:none;background:var(--accent-soft);color:var(--accent);font-weight:700;font-size:${U(13)}}
+.rep .avatar{display:grid;place-items:center;width:${U(32)};height:${U(32)};border-radius:50%;flex:none;background:var(--accent-soft);color:var(--accent-text);font-weight:700;font-size:${U(13)}}
 .rep .hdr-links{display:flex;gap:${U(4)};margin:0 auto 0 ${U(24)}}
 .rep .hdr-link{padding:${U(8)} ${U(12)};border-radius:var(--radius-sm);color:var(--muted);font-weight:500;font-size:${U(15)}}
-.rep .hdr-link.on{color:var(--accent);font-weight:700}
+.rep .hdr-link.on{color:var(--accent-text);font-weight:700}
 .rep[data-header="bar"] .app-header{background:var(--card);border-bottom:${HAIR} solid var(--line)}
 .rep[data-header="plain"] .app-header{background:transparent;border-bottom:0}
 .rep[data-header="centered"] .app-header{background:transparent;border-bottom:0}
@@ -73,13 +73,13 @@ export function replicaCss() {
 .rep .tabbar{position:absolute;left:0;right:0;bottom:0;z-index:3;background:var(--card);border-top:${HAIR} solid var(--line)}
 .rep .tabbar-in{display:grid;grid-template-columns:repeat(3,1fr);max-width:${U(640)};margin:0 auto}
 .rep .tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:${U(2)};min-height:${U(60)};font-size:${U(12)};color:var(--muted)}
-.rep .tab.on{color:var(--accent);font-weight:700}
+.rep .tab.on{color:var(--accent-text);font-weight:700}
 
 .rep .sb-side{position:absolute;left:0;top:0;bottom:0;width:${U(248)};z-index:2;display:flex;flex-direction:column;background:var(--card);border-right:${HAIR} solid var(--line)}
 .rep .sb-brand{display:flex;align-items:center;gap:${U(10)};height:${U(60)};padding:0 ${U(16)};font-family:var(--lf-heading);font-weight:700;font-size:${U(17)}}
 .rep .sb-nav{flex:1;padding:${U(8)};display:flex;flex-direction:column;gap:${U(2)}}
 .rep .sb-link{display:flex;align-items:center;gap:${U(10)};min-height:${U(44)};padding:0 ${U(12)};border-radius:var(--radius-sm);color:var(--muted);font-weight:500;font-size:${U(15)}}
-.rep .sb-link.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.rep .sb-link.on{background:var(--accent-soft);color:var(--accent-text);font-weight:600}
 .rep .sb-foot{padding:${U(8)};border-top:${HAIR} solid var(--line);display:flex;align-items:center;gap:${U(10)}}
 .rep .sb-foot span.small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rep .sb-main{margin-left:${U(248)};height:100%}
@@ -92,16 +92,21 @@ export function replicaCss() {
 .rep[data-cards="elevated"] .card{border-color:transparent;box-shadow:var(--shadow)}
 .rep[data-cards="tinted"] .card{background:var(--accent-soft);border-color:transparent;box-shadow:none}
 
+.rep .rail{position:absolute;left:0;top:${U(56)};bottom:0;z-index:3;width:${U(88)};display:flex;flex-direction:column;gap:${U(4)};padding:${U(8)};background:var(--card);border-right:${HAIR} solid var(--line)}
+.rep .rail .tab{min-height:${U(64)};border-radius:var(--radius-sm)}
+.rep .rail .tab.on{background:var(--accent-soft)}
+.rep .shell-rail .app-header-in{max-width:none;padding-left:calc(${U(88)} + 2 * var(--pad-card));padding-right:calc(2 * var(--pad-card))}
+.rep .shell-rail .main{padding-left:calc(${U(88)} + 2 * var(--pad-card));padding-right:calc(2 * var(--pad-card))}
 .rep .btn{display:inline-flex;align-items:center;justify-content:center;gap:${U(8)};min-height:${U(44)};padding:0 ${U(18)};border:${HAIR} solid transparent;border-radius:var(--radius-sm);font-family:var(--lf-body);font-weight:600;font-size:${U(15)};white-space:nowrap}
 .rep .btn-primary{background:var(--accent);color:var(--accent-contrast)}
 .rep .btn-secondary{background:var(--card);color:var(--foreground);border-color:var(--line-strong)}
 .rep[data-buttons="pill"] .btn{border-radius:999px}
-.rep[data-buttons="outline"] .btn-primary{background:var(--accent-soft);color:var(--accent);border:${U(2)} solid var(--accent);font-weight:700}
+.rep[data-buttons="outline"] .btn-primary{background:var(--accent-soft);color:var(--accent-text);border:${U(2)} solid var(--accent);font-weight:700}
 .rep[data-buttons="outline"] .btn-secondary{background:transparent;border-color:var(--line);font-weight:500}
 .rep[data-buttons="sharp"] .btn{border-radius:${U(2)};text-transform:uppercase;letter-spacing:.06em;font-size:${U(12.5)}}
 .rep .actions{display:flex;flex-wrap:wrap;gap:${U(10)}}
-.rep .link{color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:${U(3)}}
-.rep .kicker{font-size:${U(12)};font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.rep .link{color:var(--accent-text);font-weight:600;text-decoration:underline;text-underline-offset:${U(3)}}
+.rep .kicker{font-size:${U(12)};font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent-text)}
 .rep .lead{font-size:${U(18)};line-height:1.55;color:var(--muted)}
 .rep .rule{height:${HAIR};background:var(--line)}
 
@@ -135,7 +140,7 @@ export function replicaCss() {
 .rep .grid{display:grid;gap:var(--gap);grid-template-columns:repeat(2,1fr)}
 .rep-desktop .grid{grid-template-columns:repeat(3,1fr)}
 .rep .tile{display:grid;gap:${U(6)};align-content:start}
-.rep .tile .badge{display:grid;place-items:center;width:${U(36)};height:${U(36)};border-radius:var(--radius-sm);background:var(--accent-soft);color:var(--accent);font-weight:700;margin-bottom:${U(4)}}
+.rep .tile .badge{display:grid;place-items:center;width:${U(36)};height:${U(36)};border-radius:var(--radius-sm);background:var(--accent-soft);color:var(--accent-text);font-weight:700;margin-bottom:${U(4)}}
 .rep[data-cards="tinted"] .tile .badge{background:var(--card)}
 
 .rep .home-list .head{display:grid;gap:${U(4)}}
@@ -215,7 +220,8 @@ ${actions}
 
 /**
  * One picture of a look: kind "phone" or "desktop", with the look's own menu, header and homepage.
- * (A phone always has the tab bar; the menu style shows on the computer picture.)
+ * (A phone always has the tab bar; the menu style shows on the computer picture. There the tab bar of a
+ * phone-first app is a slim rail on the left, as in the template's globals.css from 1024 pixels wide.)
  */
 export function renderReplica(input, { appName = 'Your app', kind = 'phone' } = {}) {
   const t = withDefaults(input);
@@ -226,7 +232,8 @@ export function renderReplica(input, { appName = 'Your app', kind = 'phone' } = 
   const home = homeHtml(L.home, kind, name);
   const brand = `<span class="brand"><span class="mark">${esc(initial)}</span><span>${esc(name)}</span></span>`;
   const avatar = '<span class="avatar">SK</span>';
-  const tabs = `<nav class="tabbar" aria-hidden="true"><div class="tabbar-in">${NAV.map(([i, label], n) => `<span class="tab${n === 0 ? ' on' : ''}">${icon(i)}${label}</span>`).join('')}</div></nav>`;
+  const tabItems = NAV.map(([i, label], n) => `<span class="tab${n === 0 ? ' on' : ''}">${icon(i)}${label}</span>`).join('');
+  const tabs = `<nav class="tabbar" aria-hidden="true"><div class="tabbar-in">${tabItems}</div></nav>`;
   const links = `<span class="hdr-links">${NAV.map(([, label], n) => `<span class="hdr-link${n === 0 ? ' on' : ''}">${label}</span>`).join('')}</span>`;
   let body;
   if (kind === 'desktop' && L.nav === 'sidebar') {
@@ -239,7 +246,8 @@ export function renderReplica(input, { appName = 'Your app', kind = 'phone' } = 
     body = `<div class="shell"><header class="app-header"><div class="app-header-in">${centered ? `${links}${brand}${avatar}` : `${brand}${links}${avatar}`}</div></header><div class="main">${home}</div></div>`;
   } else {
     const row = L.header === 'centered' ? `<span></span>${brand}${avatar}` : `${brand}${avatar}`;
-    body = `<div class="shell"><header class="app-header"><div class="app-header-in">${row}</div></header><div class="main">${home}</div></div>${tabs}`;
+    const wide = kind === 'desktop';
+    body = `<div class="shell${wide ? ' shell-rail' : ''}"><header class="app-header"><div class="app-header-in">${row}</div></header><div class="main">${home}</div></div>${wide ? `<nav class="rail" aria-hidden="true">${tabItems}</nav>` : tabs}`;
   }
   return `<div class="rep rep-${kind}" ${attrs}>${body}</div>`;
 }

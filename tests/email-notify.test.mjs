@@ -114,7 +114,9 @@ test('analyse: Gmail send-as recommends Resend SMTP, never smtp.gmail.com, and n
   const missing = analyse('6x7.gr', rec, '', { gmailSendAs: true }).checks.find((c) => c.id === 'gmail-send-as');
   assert.ok(missing && !missing.ok && missing.optional);
   assert.match(missing.fix, /Verify 6x7\.gr in Resend/);
-  const ready = analyse('6x7.gr', { ...rec, dkim: [['p=MIGf']] }, '', { gmailSendAs: true });
+  const ready = analyse('6x7.gr', { ...rec, rootDkim: [['p=MIGf']] }, '', { gmailSendAs: true });
+  const onlySend = analyse('6x7.gr', { ...rec, dkim: [['p=MIGf']], rootDkim: [] }, 'send', { gmailSendAs: true }).checks.find((x) => x.id === 'gmail-send-as');
+  assert.equal(onlySend.ok, false, 'a key on send.<domain> does not allow sending as @<domain>');
   const c = ready.checks.find((x) => x.id === 'gmail-send-as');
   assert.ok(c.ok && ready.ok);
   assert.match(c.fix, /smtp\.resend\.com, port 587 \(TLS\) or 465 \(SSL\), username resend/);

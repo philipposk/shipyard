@@ -32,7 +32,7 @@ export function encodeForm(params) {
 }
 
 const HELP = {
-  401: 'Stripe did not accept the key. Copy it again from the Stripe dashboard (Developers > API keys) into your Shipyard keys file.',
+  401: 'Stripe did not accept the key. Copy it again from the Stripe dashboard (dashboard.stripe.com/apikeys) into your Shipyard keys file.',
   403: 'This Stripe key is not allowed to do that. Use a key with full access, or a restricted key that can write products, prices, webhooks and the customer portal.',
   429: 'Stripe says we are going too fast. Wait a minute and run it again.',
 };

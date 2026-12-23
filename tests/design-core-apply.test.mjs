@@ -158,7 +158,7 @@ test('a dark-by-default look writes dark theme defaults and manifest colours', a
   assert.match(await read(dir, 'DESIGN.md'), /Dark is the default; light switches on/);
 });
 
-test('second run is idempotent (every file unchanged, same bytes apart from the time)', async () => {
+test('second run is idempotent (every file unchanged, same bytes, same time)', async () => {
   const dir = await makeApp();
   await applyDesign({ appDir: dir, preset: 'warm-friendly', icons: false, now: new Date('2026-03-01T10:00:00Z') });
   const first = await snapshot(dir);
@@ -166,10 +166,9 @@ test('second run is idempotent (every file unchanged, same bytes apart from the 
   assert.ok(r.files.every((f) => f.status === 'unchanged'), JSON.stringify(r.files));
   const second = await snapshot(dir);
   for (const k of Object.keys(first)) {
-    if (k === '.shipyard-app.json') continue;
     assert.equal(second[k], first[k], k);
   }
-  assert.equal((await readJson(dir, '.shipyard-app.json')).design.appliedAt, '2026-03-01T11:00:00.000Z');
+  assert.equal((await readJson(dir, '.shipyard-app.json')).design.appliedAt, '2026-03-01T10:00:00.000Z');
 });
 
 test('every preset applies cleanly, and switching looks never leaves old values behind', async () => {
@@ -543,4 +542,28 @@ test('every ready-made look leaves the app\'s own design tests green (dark defau
     const r = spawnSync(process.execPath, [path.join(dir, 'scripts', 'run-tests.mjs'), '--test-name-pattern', 'design|CSS markers'], { cwd: dir, encoding: 'utf8' });
     assert.equal(r.status, 0, `${id}: ${r.stdout.slice(-1500)}${r.stderr.slice(-500)}`);
   }
+});
+
+test('a hand-changed file is kept aside and named; notes in DESIGN.md outside the marked part stay', async () => {
+  const dir = await makeApp();
+  assert.equal(cli([dir, '--preset', 'editorial', '--no-icons', '--json']).code, 0);
+  const again = JSON.parse(cli([dir, '--preset', 'playful', '--no-icons', '--json']).out);
+  assert.deepEqual(again.editedByHand, [], 'nothing was changed by hand yet');
+  await writeFile(path.join(dir, 'DESIGN.md'), `${await read(dir, 'DESIGN.md')}\nNever use red for money.\n`);
+  await writeFile(path.join(dir, 'src/lib/fonts.ts'), `${await read(dir, 'src/lib/fonts.ts')}\nexport const mine = 1;\n`);
+  const r = cli([dir, '--preset', 'editorial', '--no-icons', '--json']);
+  assert.deepEqual(JSON.parse(r.out).editedByHand, ['src/lib/fonts.ts']);
+  assert.match(await read(dir, '.shipyard/design/before/fonts.ts'), /export const mine/);
+  assert.match(await read(dir, 'DESIGN.md'), /Never use red for money\./);
+  assert.match(await read(dir, 'DESIGN.md'), /Editorial/);
+});
+
+test('a look that changes the menu says so, and the same look twice changes no file at all', async () => {
+  const dir = await makeApp();
+  const r = cli([dir, '--preset', 'clean-mono', '--no-icons']);
+  assert.match(r.out + r.err, /The menu changed from tabs at the bottom to a menu on the left/);
+  const config = await read(dir, '.shipyard-app.json');
+  assert.equal(cli([dir, '--preset', 'clean-mono', '--no-icons']).code, 0);
+  assert.equal(await read(dir, '.shipyard-app.json'), config);
+  assert.equal(JSON.parse(cli([dir, '--preset', 'clean-mono', '--keep-layout', '--no-icons', '--json']).out).menuChange, null);
 });

@@ -9,10 +9,21 @@ export const CONTRAST_PAIRS = [
   ["text", "bg", 4.5],
   ["text", "surface", 4.5],
   ["muted", "bg", 4.5],
+  ["muted", "surface", 4.5],
   ["onAccent", "accent", 4.5],
 ];
 const ID = /^[a-z][a-z0-9-]{0,39}$/;
-const CSS_VAR = { bg: "--bg", surface: "--surface", text: "--text", muted: "--muted", border: "--border", accent: "--accent", onAccent: "--on-accent" };
+// The names an app made by Shipyard uses (template/src/app/globals.css) come first, then the short ones other apps use.
+export const CSS_VARS = {
+  bg: ["--background", "--bg"],
+  surface: ["--card", "--surface"],
+  text: ["--foreground", "--text"],
+  muted: ["--muted"],
+  border: ["--line", "--border"],
+  accent: ["--accent"],
+  onAccent: ["--accent-contrast", "--on-accent"],
+};
+const EXTRA_VALUE = /^[^;{}<>@\\]{1,200}$/;
 
 /** Returns a list of plain-English problems; empty means the packs are fine. */
 export function checkPacks(packs, { defaultId } = {}) {
@@ -33,6 +44,10 @@ export function checkPacks(packs, { defaultId } = {}) {
       let ok = true;
       for (const k of REQUIRED_TOKENS) {
         if (!normalizeHex(t[k] ?? "")) { problems.push(`${name} (${mode}): "${k}" must be a colour like #1a1a1a.`); ok = false; }
+      }
+      for (const [k, v] of Object.entries(t.extra ?? {})) {
+        if (!/^--[a-z][a-z0-9-]*$/.test(k)) problems.push(`${name} (${mode}): the extra setting "${k}" must be a name like --card-shadow.`);
+        if (typeof v !== "string" || !EXTRA_VALUE.test(v) || /url\(/i.test(v)) problems.push(`${name} (${mode}): the value of "${k}" is not a plain CSS value.`);
       }
       if (!ok) continue;
       for (const [fg, bg, min] of CONTRAST_PAIRS) {
@@ -68,7 +83,7 @@ export function checkLookRules(packs) {
 
 function vars(t, mode) {
   const out = [`color-scheme:${mode}`];
-  for (const k of REQUIRED_TOKENS) out.push(`${CSS_VAR[k]}:${normalizeHex(t[k])}`);
+  for (const k of REQUIRED_TOKENS) for (const name of CSS_VARS[k]) out.push(`${name}:${normalizeHex(t[k])}`);
   for (const [k, v] of Object.entries(t.extra ?? {})) out.push(`${k}:${v}`);
   return out.join(";");
 }
@@ -116,7 +131,7 @@ export function mockPage({ app, directions }) {
     };
     const img = d.moodImage ? `<img class="mood" src="${esc(d.moodImage)}" alt="Mood image for ${esc(d.name)}">` : "";
     return `<section><h2>${letter}. ${esc(d.name)}</h2><p>${esc(d.description ?? "")}</p>${img}<div class="pair">${mock("light")}${mock("dark")}</div>
-<p class="pick">To choose it, say: <code>Shipyard: use direction ${letter} for ${esc(app)}</code></p></section>`;
+<p class="pick">To choose it, say: <code>Shipyard: build idea ${letter} for ${esc(app)}</code></p></section>`;
   }).join("\n");
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(app)}: pick a look</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#f4f4f5;color:#18181b}h1{margin:0 0 16px}section{background:#fff;border-radius:12px;padding:20px;margin:0 0 20px}

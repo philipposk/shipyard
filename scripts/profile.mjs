@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read and change your Shipyard profile (~/.shipyard/profile.json).
 // The profile holds settings only. Keys never go in it.
-import { loadProfile, updateProfile, getPath, setPath, markStep, STEP_IDS } from './lib/profile.mjs';
+import { loadProfile, updateProfile, getPath, setPath, isKnownPath, markStep, STEP_IDS } from './lib/profile.mjs';
 import { isMainModule } from './lib/paths.mjs';
 import { ok, fail, info, json, parseArgs, setQuiet, UsageError } from './lib/log.mjs';
 
@@ -11,7 +11,8 @@ const HELP = `Usage:
   profile.mjs set <path> <value>      change a value, e.g. set defaults.layout sidebar
   profile.mjs step-done <id>          mark a setup step finished
 Steps: ${STEP_IDS.join(', ')}
-Values "true", "false", numbers and JSON lists like ["en","el"] are saved as that type.
+Values "true", "false", numbers and JSON lists are saved as that type. Languages: set owner.languages en,el
+A path that is not a setting is refused (print them all with show).
 To save text starting with a dash, put -- before it:  set company.legalName -- "-Name"
 Options: --json (machine-readable output)
 Exit code: 0 = ok, 1 = failed (for example nothing at that path), 2 = bad usage.
@@ -79,6 +80,7 @@ export async function runProfile(argv) {
       }
       const profile = await updateProfile((p) => {
         try {
+          if (!isKnownPath(p, dotted)) throw new Error(`"${dotted}" is not a setting. See all of them with: profile.mjs show`);
           setPath(p, dotted, value);
         } catch (err) {
           throw new UsageError(err.message);

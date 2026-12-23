@@ -109,6 +109,8 @@ export async function makeLogo({ appDir, files = {}, out = null, prefix = 'icon'
       return { ok: true, sheet: file };
     }
     const outDir = path.resolve(appDir, out ?? (await publicOr(appDir)));
+    const inside = path.relative(appDir, outDir);
+    if (inside.startsWith('..') || path.isAbsolute(inside)) throw new ProvisionError('--out must be a folder inside the app.');
     const written = [];
     const svgFile = logoFileNames(prefix).svg;
     await writeAtomic(path.join(outDir, svgFile), combinedSvg(pair));

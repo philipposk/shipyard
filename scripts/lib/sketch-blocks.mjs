@@ -63,8 +63,27 @@ export function blockProblems(blocks, frame = 'phone') {
 }
 
 /** Draw a block list as an SVG string. */
-export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT } = {}) {
+export function renderBlocks(blocks, options = {}) {
+  return drawBlocks(blocks, options).svg;
+}
+
+/** What does not fit: blocks below the edge of the frame, words wider than their place. Empty when the sketch is fine. */
+export function blockWarnings(blocks, options = {}) {
+  return drawBlocks(blocks, options).notes;
+}
+
+// Average letter width of a plain sans-serif, as a share of the text size.
+const LETTER = 0.52;
+
+function drawBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT } = {}) {
   const [W, H] = FRAMES[frame] ?? FRAMES.phone;
+  const notes = [];
+  /** `words` are drawn at `size` in `room` units: say so when they run over. */
+  const fits = (words, size, room) => {
+    const max = Math.floor(room / (size * LETTER));
+    if (String(words).length > max) notes.push(`"${String(words).slice(0, 40)}" is too long for its place (about ${max} letters fit).`);
+    return words;
+  };
   const parts = [r(0, 0, W, H, BG, ` stroke="${LINE}"`)];
   const pinned = [];
   let x = PAD, w = W - PAD * 2, y = PAD;
@@ -79,11 +98,11 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
     const a = b.arg;
     switch (b.kind) {
       case 'title':
-        parts.push(t(x, y + 14, a || 'Title', 14, b.accent ? accent : INK, ' font-weight="600"'));
+        parts.push(t(x, y + 14, fits(a || 'Title', 14, w), 14, b.accent ? accent : INK, ' font-weight="600"'));
         y += 24;
         break;
       case 'label':
-        parts.push(t(x, y + 10, a, 10, b.accent ? accent : INK));
+        parts.push(t(x, y + 10, fits(a, 10, w), 10, b.accent ? accent : INK));
         y += 16;
         break;
       case 'text': {
@@ -97,7 +116,7 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
         const bw = btn ? Math.max(36, btn.length * 6 + 16) : 0;
         const iw = w - (btn ? bw + 6 : 0);
         parts.push(r(x, y, iw, 26, BG, ` rx="4" stroke="${b.accent ? accent : MID}"`));
-        parts.push(t(x + 8, y + 17, ph || 'Type here', 10, '#999'));
+        parts.push(t(x + 8, y + 17, fits(ph || 'Type here', 10, iw - 12), 10, '#999'));
         if (btn) {
           parts.push(r(x + iw + 6, y, bw, 26, b.accent ? accent : INK, ' rx="4"'));
           parts.push(t(x + iw + 6 + bw / 2, y + 17, btn, 10, BG, ' text-anchor="middle"'));
@@ -107,7 +126,7 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
       }
       case 'button':
         parts.push(r(x, y, w, 28, b.accent ? accent : INK, ' rx="4"'));
-        parts.push(t(x + w / 2, y + 18, a || 'Button', 11, BG, ' text-anchor="middle"'));
+        parts.push(t(x + w / 2, y + 18, fits(a || 'Button', 11, w - 8), 11, BG, ' text-anchor="middle"'));
         y += 36;
         break;
       case 'list': {
@@ -156,6 +175,7 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
           parts.push(t(cx + cw / 2, y + 14, c, 9, i === 0 && b.accent ? BG : INK, ' text-anchor="middle"'));
           cx += cw + 6;
         });
+        if (cx - 6 > x + w) notes.push(`The chips "${a.slice(0, 40)}" run past the edge. Use fewer or shorter ones.`);
         y += 28;
         break;
       }
@@ -163,7 +183,7 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
         const items = split(a);
         const tw = w / Math.max(items.length, 1);
         items.forEach((c, i) => {
-          parts.push(t(x + tw * i + tw / 2, y + 12, c, 10, i === 0 ? INK : MID, ' text-anchor="middle"'));
+          parts.push(t(x + tw * i + tw / 2, y + 12, fits(c, 10, tw), 10, i === 0 ? INK : MID, ' text-anchor="middle"'));
           if (i === 0) parts.push(r(x + tw * i + 6, y + 18, tw - 12, 2, b.accent ? accent : INK));
         });
         parts.push(r(x, y + 20, w, 1, LINE));
@@ -173,7 +193,7 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
       case 'toggle': {
         const on = /\bon$/.test(a);
         const label = a.replace(/\s*\bon$/, '');
-        parts.push(t(x, y + 14, label || 'Setting', 11, INK));
+        parts.push(t(x, y + 14, fits(label || 'Setting', 11, w - 36), 11, INK));
         parts.push(r(x + w - 30, y + 3, 30, 16, on ? accent : LINE, ' rx="8"'));
         parts.push(`<circle cx="${on ? x + w - 8 : x + w - 22}" cy="${y + 11}" r="6" fill="${BG}"/>`);
         y += 26;
@@ -181,7 +201,7 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
       }
       case 'ghost':
         parts.push(r(x, y, w, 28, BG, ` rx="4" stroke="${b.accent ? accent : MID}" stroke-dasharray="4 3"`));
-        parts.push(t(x + 10, y + 18, a || '+ Add', 10, b.accent ? accent : MID));
+        parts.push(t(x + 10, y + 18, fits(a || '+ Add', 10, w - 16), 10, b.accent ? accent : MID));
         y += 36;
         break;
       case 'space':
@@ -191,7 +211,7 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
         const items = split(a);
         const sw = 84;
         parts.push(r(0, 0, sw, H, FILL));
-        items.forEach((c, i) => parts.push(t(PAD, PAD + 14 + i * 20, c, 10, i === 0 ? INK : MID, i === 0 ? ' font-weight="600"' : '')));
+        items.forEach((c, i) => parts.push(t(PAD, PAD + 14 + i * 20, fits(c, 10, sw - PAD), 10, i === 0 ? INK : MID, i === 0 ? ' font-weight="600"' : '')));
         x = sw + PAD;
         w = W - sw - PAD * 2;
         y = PAD;
@@ -201,6 +221,10 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
         break;
     }
   }
+  // y stands one gap (8) below the last block. A bar at the bottom covers what is behind it; a sheet covers everything.
+  const kinds = new Set(pinned.map((b) => b.kind));
+  const floor = H - (kinds.has('nav') ? 40 : kinds.has('footer') ? PAD + 30 : 0);
+  if (!kinds.has('sheet') && y - 8 > floor) notes.push(`The blocks are ${Math.ceil(y - 8 - floor)} units too tall for the ${frame} frame (${H}), so the last ones are cut off. Use fewer rows or fewer blocks.`);
   for (const b of pinned) {
     const a = b.arg;
     const color = b.accent ? accent : INK;
@@ -211,7 +235,7 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
         break;
       case 'footer':
         parts.push(r(PAD, H - PAD - 30, W - PAD * 2, 30, color, ' rx="4"'));
-        parts.push(t(W / 2, H - PAD - 11, a || 'Continue', 11, BG, ' text-anchor="middle"'));
+        parts.push(t(W / 2, H - PAD - 11, fits(a || 'Continue', 11, W - PAD * 2 - 8), 11, BG, ' text-anchor="middle"'));
         break;
       case 'nav': {
         const items = split(a);
@@ -219,7 +243,7 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
         parts.push(r(0, H - 40, W, 40, BG, ` stroke="${LINE}"`));
         items.forEach((c, i) => {
           parts.push(`<circle cx="${tw * i + tw / 2}" cy="${H - 26}" r="5" fill="${i === 0 ? color : LINE}"/>`);
-          parts.push(t(tw * i + tw / 2, H - 9, c, 8, i === 0 ? INK : MID, ' text-anchor="middle"'));
+          parts.push(t(tw * i + tw / 2, H - 9, fits(c, 8, tw), 8, i === 0 ? INK : MID, ' text-anchor="middle"'));
         });
         break;
       }
@@ -229,12 +253,12 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
         parts.push(r(0, 0, W, H, '#000', ' fill-opacity="0.3"'));
         parts.push(r(0, H - sh, W, sh + 8, BG, ' rx="10"'));
         parts.push(r(W / 2 - 14, H - sh + 6, 28, 4, LINE, ' rx="2"'));
-        parts.push(t(PAD, H - sh + 30, title || 'Sheet', 12, INK, ' font-weight="600"'));
+        parts.push(t(PAD, H - sh + 30, fits(title || 'Sheet', 12, W - PAD * 2), 12, INK, ' font-weight="600"'));
         parts.push(r(PAD, H - sh + 40, W - PAD * 2, 26, BG, ` rx="4" stroke="${MID}"`));
         parts.push(bar(PAD + 8, H - sh + 51, (W - PAD * 2) * 0.5));
         if (btn) {
           parts.push(r(PAD, H - sh + 74, W - PAD * 2, 28, color, ' rx="4"'));
-          parts.push(t(W / 2, H - sh + 92, btn, 11, BG, ' text-anchor="middle"'));
+          parts.push(t(W / 2, H - sh + 92, fits(btn, 11, W - PAD * 2 - 8), 11, BG, ' text-anchor="middle"'));
         }
         break;
       }
@@ -242,12 +266,12 @@ export function renderBlocks(blocks, { frame = 'phone', accent = DEFAULT_ACCENT 
         const tw = Math.min(W - PAD * 2, a.length * 6 + 24);
         const ty = H - PAD - 28 - (pinned.some((p) => p.kind === 'nav') ? 40 : 0);
         parts.push(r(W / 2 - tw / 2, ty, tw, 24, color, ' rx="12"'));
-        parts.push(t(W / 2, ty + 16, a || 'Saved', 10, BG, ' text-anchor="middle"'));
+        parts.push(t(W / 2, ty + 16, fits(a || 'Saved', 10, tw), 10, BG, ' text-anchor="middle"'));
         break;
       }
       default:
         break;
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" font-family="sans-serif">${parts.join('')}</svg>\n`;
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" font-family="sans-serif">${parts.join('')}</svg>\n`, notes };
 }

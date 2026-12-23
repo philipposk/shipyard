@@ -2,16 +2,58 @@
 
 Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new section per release.
 
-## Not released yet
+## What changed in 0.12.0
 
+- New `insights` skill: counts what keeps going wrong in your Claude Code chats (on your computer, numbers only unless you ask for samples), proposes at most 3 fixes and later says whether each one helped.
+- New `prior-art` skill: before building a tool or a skill, looks on GitHub for projects that already do it and answers Adopt, Extend, Compose or Build.
+- New `live-check.mjs` proves a change is really live (the page, the new text, the commit). `ops` has a release guide built on it. New `key-push.mjs` sends a named key to Vercel or GitHub, and shows where a key is, never its value.
+- The habits that `setup` offers now sit between two marker lines, so running setup again updates them in place. Three new ones: do what was asked, do not stop the whole job at one block, say "live" only after seeing it live.
 - Deploy only uses addresses Vercel confirms, checks that the address really shows your app, and never takes over another project with the same name. Two apps in one shared Supabase project can no longer end up in the same place.
 - Verify now proves privacy on the live database, opens every API route signed out, looks for keys in the browser files, signs in through the real form and checks that the live site runs this commit. A check that could not run counts as not tested, never as safe. Deliberate exceptions go in the app's `.shipyard-verify.json` with a reason.
 - Key guard: everyday work passes (`grep -rn x src/`, `cp .env.example .env.local`, a commit message that names `.env.local`, `node --env-file=.env.local`, `vercel env pull .env.local`, `source .env.local && npm run x`), because searches are judged by the files really in the folder. More accidents are caught (`find -exec cat`, `bash -c env`, `sudo env`, `docker compose config`, `echo $OPENAI_API_KEY`, `~/.npmrc`, `~/.aws/credentials`, `.dev.vars`). A refusal names the command that works.
+- Key guard, after a second review: `git diff --stat -p`, `git diff -b`, a `cd` inside brackets, `grep -R` through a linked folder and `find -not -name '.env*'` over your home folder no longer slip past. Cursor now also gets the step that keeps a written `.env` file out of git.
+- Saving keys: two scripts can never save over each other (the second one waits, or says so), a value that runs over several lines stays whole, and `env-set --list` never shows a piece of a key. A key that a service refuses with 403 is reported as refused, unless only a permission is missing.
 - `env-set.mjs --list` shows which names an app's `.env.local` holds, never the values.
 - Keys written in a subfolder are kept out of git too, and you are told when git already holds the file.
 - New Google Gemini keys (`AQ.`) are accepted. A key with limited permissions is no longer called wrong.
 - Two scripts saving at the same moment no longer undo each other. A VAT number stays text. A damaged settings file is reported and kept. A stuck program is stopped together with what it started.
+- Payments: test and live customers no longer mix, a second checkout cannot start a second subscription, withdrawing within 14 days refunds by itself, and deleting an account cancels its plan first. A database that does not answer is an error, not "no plan". Existing apps need the new `billing_modes.sql` migration together with the new files.
+- Stripe setup refuses a publishable key that is not one before sending anything, and makes the new webhook before it deletes the old one.
+- Legal pages know 13 more services (AI models, voices, web search), say which keys they do not recognise, keep your earlier answers, and include a withdrawal form.
+- Domains: `www` is added as a redirect, a domain used by another project or showing another app is never switched over, and `.co.uk` style addresses get the right DNS lines.
+- New apps, sign-up: with checked emails on, people choose their password after opening the emailed link, so whoever typed the address first never holds a password to it. Switching to checked emails also resets the accounts made before (their data stays). A slow answer no longer leaves an address that can neither sign up nor sign in.
+- New apps, data: length limits in the database, a request limit that every server shares, deletion of uploaded files with the account, and tests that catch a table or bucket account deletion would miss. Shared data and triggers on the app's own tables now pass the tests.
+- New apps: `/api/health` notices a missing table, private pages check the login themselves, and links with a query survive signing in.
+- New apps, pages: a failed read can no longer empty a profile or say "No items yet", crashed pages offer a way back, "Get started" opens the sign-up form, privacy and terms are linked from every menu, public page and the sign-up form, and each public page has its own title and share card.
+- New apps, looks: Tailwind classes now win over the ready-made ones, links and field outlines are dark enough in every look, public pages use the whole width on a computer, and the app gets its own icon and share picture (verify fails while the starter letter is there).
+- Newsletter: who got each update is saved, so nobody is mailed twice, and a send stopped by a daily limit goes on with "Continue". A tick counts only from an address that was really checked, and the footer carries your postal address. Existing apps need the new `newsletter_deliveries` migration.
+- Error log: crashes on the server are saved with their real cause, "Try again" really tries again, and strangers' reports can no longer bury yours.
+- Backups can be restored: new `scripts/backup-restore.mjs` loads one into an empty project, accounts included, and shows the numbers first with `--dry-run`. Backups now hold the sign-in list (`--no-auth` leaves it out) and keep large numbers exact.
+- **Update an app you already have:** new `scripts/update-app.mjs` brings the newer files of the template and the add-ons into an app made with an older Shipyard. Files you never changed are replaced, changed ones are combined with yours, and where both changed the same lines yours stays and the combination waits for you. `--dry-run` shows it first. Shipyard now says when an app is behind.
+- Updating an app also adds the new scripts to `package.json`, brings the faster database rules as a new file, and never touches the look described in `DESIGN.md`.
+- New apps: "Forgot password" works with the emails Supabase sends when the app has no email service of its own yet. The checks also run on `main` after a merge, and name packages with a known security hole.
+- Phone app: signing in with Google no longer reloads forever, the "offline" page blames the connection only when there is none, the iOS privacy file names what the app keeps, and no prices are shown inside it (the stores refuse that). Store check now fails, instead of only warning, until you decide on Apple's rules for Google sign-in and paid plans. Capacitor 9, which needs Node 24.
+- Desktop app: the Mac app is signed again after it is built (without that it does not open on Apple silicon), and the release job starts it once to prove it. Electron 45, and a reminder when it falls behind.
+- A script piped into `head` no longer crashes.
+- Automatic checks: a health check that stopped running or was switched off is reported, and updates wait 7 days (14 for big ones). An update that adds an install script waits for you.
+- Looks: a look you pick is applied as pictured, its menu included, and the script says when the menu changed. A file you changed by hand is kept aside before a new look replaces it, and your own notes in `DESIGN.md` stay. Error messages and main text are now checked for readability too, and `--fix` repairs them.
+- `theme-picker` is now part of `look-packs`, and its colours use the names your app really has. "Too dark" or "too purple" goes to `design`.
+- Logo: the review sheet draws every size right (small ones were cut off), and a drawing may only hold shapes. The share picture no longer cuts the tails of letters.
+- Look from a website: cookie notices no longer decide the colour, a page that never stops is given up in time, and unknown sites open with the browser's own protection on.
+- Video: a second video no longer replaces the first, each has its own captions, and a render without internet says so instead of blaming memory.
+- Ideas: an idea saved while others are being sent is kept, and none is filed twice.
+- Sketches warn when something does not fit, and moving sketches are sharp.
+- `stickman-shorts`: more owner rules (17-18 Dec): free picture and clip routes and no bought credits, frame-check every AI clip, upbeat intro songs with loop stings, no digital silence between voice pieces, cutting the teaser off old videos with a 3-part check, one queue for a shared free voice quota, check your own fixes, long jobs as background agents.
+- `stickman-shorts`: new "owner's standing rules" section (one playable link instead of instructions, looping shorts with no next-episode teaser, native second-language take, one voice per character, physics, samples first, keep every version). Steps 2 and 9 follow it.
 - `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.
+- Setup follows today's Supabase and Stripe pages: which button makes a Supabase token Shipyard can use, sandboxes instead of the old test switch, and a live Stripe key that is shown only once. A refused Supabase token now says which permission is missing.
+- A first version can be made and looked at on your own computer before you have any account: the public pages open without a database.
+- A new database goes near your country, and the app's server is placed next to it by itself.
+- `verify` writes the publishing checklist from what it measured (`.shipyard/publication.md`), so nobody fills in a "passed" from memory. The long rules are read only at launch.
+- `new-app` keeps the menu you asked for when it applies your default look, asks once per piece of work before saving to GitHub, and reads the lessons of your earlier apps.
+- `profile.mjs set owner.languages en,el` saves a list, and a setting that does not exist is refused.
+- AI crawlers are let in by default everywhere; the advice no longer contradicts itself.
+- The rules file inside every app is shorter: sign-up, account deletion, legal pages and add-ons moved to `docs/LAUNCH-RULES.md`. `next dev` no longer writes its own block into it.
 
 ## What changed in 0.11.0
 

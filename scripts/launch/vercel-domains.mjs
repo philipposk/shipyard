@@ -15,15 +15,25 @@ const tail = (r) => {
   return lines.slice(-3).join(' ').slice(0, 300);
 };
 
-/** Add a domain to the project. "Already added" counts as success, so a re-run is safe. */
-export async function domainsAdd({ cwd, domain, project, scope, run } = {}) {
-  const r = await vercel(['domains', 'add', domain, project], { cwd, scope, run });
+const OTHER_PROJECT = /\b(?:another|a different|different|other) (?:vercel )?(?:account|team|project|user)\b/i;
+
+/**
+ * Add a domain to the project. "Already added" counts as success, so a re-run is safe. A domain that belongs to another
+ * project is a failure: it would go on showing that other site.
+ * `redirect`: the domain this one sends visitors to (with 308, "moved for good").
+ */
+export async function domainsAdd({ cwd, domain, project, scope, run, redirect } = {}) {
+  const flags = redirect ? ['--redirect', redirect, '--redirect-status-code', '308'] : [];
+  const r = await vercel(['domains', 'add', domain, project, ...flags], { cwd, scope, run });
   const text = clean(`${r.stdout}\n${r.stderr}`);
   if (r.code === 0) return { ok: true, already: /already (?:added|assigned|exists|in use by this|on this)/i.test(text) };
-  if (/already (?:added|assigned|exists|in use by this|on this)|is already assigned to this project/i.test(text)) return { ok: true, already: true };
-  if (/verif/i.test(text) && /(another|different) (?:account|team|project)|TXT/i.test(text)) {
+  if (OTHER_PROJECT.test(text) && !/verif|TXT/i.test(text)) {
+    return { ok: false, otherProject: true, error: `${domain} already belongs to another project on Vercel, so it still shows that site. If you want to move it here: Vercel dashboard, open the other project > Settings > Domains, remove ${domain} there, then run this again.` };
+  }
+  if (/verif/i.test(text) && (OTHER_PROJECT.test(text) || /TXT/.test(text))) {
     return { ok: false, needsVerification: true, error: 'Vercel says this domain is used by another Vercel account or project, and wants a proof of ownership (a TXT record). Open the project in the Vercel dashboard > Settings > Domains and follow the steps it shows.' };
   }
+  if (/already (?:added|assigned|exists|in use by this|on this)|is already assigned to this project/i.test(text)) return { ok: true, already: true };
   return { ok: false, error: tail(r) || `Vercel stopped with code ${r.code}.` };
 }
 

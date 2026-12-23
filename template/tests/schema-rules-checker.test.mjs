@@ -2,11 +2,11 @@
 // so the CI gate itself can not quietly stop catching things.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findProblems, statements, relations } from "./schema-rules-lib.mjs";
+import { deletionGaps, findProblems, ownerLink, statements, relations } from "./schema-rules-lib.mjs";
 
 const iso = (...names) => names.map((table) => ({ table, ownerColumn: "user_id" }));
 const GOOD_TABLE = `
-create table if not exists public.notes (id uuid primary key, user_id uuid not null);
+create table if not exists public.notes (id uuid primary key, user_id uuid not null references auth.users on delete cascade);
 alter table public.notes enable row level security;
 create policy "notes select own" on public.notes for select to authenticated using (user_id = (select auth.uid()));
 revoke all on public.notes from anon;
@@ -44,7 +44,7 @@ for (const [label, create] of [
 
 test("RLS written without the public. prefix or with quotes is recognised", () => {
   for (const alter of ["alter table notes enable row level security;", 'alter table "notes" enable row level security;', "alter table only public.notes enable row level security;"]) {
-    const sql = `create table notes (id uuid, user_id uuid); ${alter} revoke all on notes from authenticated; grant all on notes to service_role;`;
+    const sql = `create table notes (id uuid, user_id uuid references auth.users on delete cascade); ${alter} revoke all on notes from authenticated; grant all on notes to service_role;`;
     assert.deepEqual(findProblems(sql, iso("notes")), [], alter);
   }
 });
@@ -216,4 +216,56 @@ test("col in (select allowed_ids()) and exists (select ...) pass", () => {
 create policy "notes shared" on public.notes for select to authenticated using (user_id in (select private.allowed_ids()));
 create policy "notes team" on public.notes for select to authenticated using (exists (select 1 from public.notes n where n.user_id = (select auth.uid())));`;
   assert.deepEqual(findProblems(sql, iso("notes")), []);
+});
+
+// ---- (3b, 4, and deleting an account) -----------------------------------------------------------------------------
+const OWNER = "user_id uuid not null references auth.users on delete cascade";
+
+test("an owner column must go with the account: tied to the sign-in user, with on delete cascade", () => {
+  const with_ = (def) => findProblems(GOOD_TABLE.replace(OWNER, def), iso("notes")).join();
+  assert.match(with_("user_id uuid not null"), /not tied to the sign-in user/);
+  assert.match(with_("user_id uuid not null references auth.users"), /without "on delete cascade"/);
+  assert.equal(with_("user_id uuid not null references auth.users (id) on delete cascade"), "");
+  assert.equal(with_("user_id uuid references auth.users (id) on delete set null"), "");
+  assert.equal(with_("user_id uuid not null, foreign key (user_id) references auth.users (id) on delete cascade"), "");
+  assert.equal(ownerLink("create table public.a (id uuid); alter table public.a add column user_id uuid references auth.users on delete cascade;", "a", "user_id"), "cascade");
+});
+
+test("tables and buckets that deleting an account would miss are named", () => {
+  const preDelete = 'export const USER_FILE_BUCKETS: string[] = [];\nexport const ACCOUNT_DATA_TABLES: T[] = [\n  { table: "items", column: "user_id" },\n];';
+  const gaps = deletionGaps(`${GOOD_TABLE} insert into storage.buckets (id, name) values ('photos', 'photos');`, iso("notes"), preDelete).join("\n");
+  assert.match(gaps, /table: "notes"/);
+  assert.match(gaps, /"photos" to USER_FILE_BUCKETS/);
+  const listed = preDelete.replace("= [];", '= ["photos"];').replace('"items"', '"notes"');
+  assert.deepEqual(deletionGaps(GOOD_TABLE, iso("notes"), listed), []);
+});
+
+test("a slow policy that a later migration makes again is judged by the last one", () => {
+  const rule = (test, table = "notes") => ` drop policy if exists "mine" on public.${table}; create policy "mine" on public.${table} for select to authenticated using (${test});`;
+  const slow = rule("user_id = auth.uid()");
+  const fast = rule("user_id = (select auth.uid())");
+  const p = (sql) => findProblems(`${GOOD_TABLE}${sql}`, iso("notes")).join();
+  assert.equal(p(slow + fast), "");
+  assert.match(p(fast + slow), /once per row/);
+  assert.match(p(slow + rule("user_id = (select auth.uid())", "other")), /"mine" calls auth\.uid\(\) once per row/);
+});
+
+test("a grant that opens every profile column is flagged, named columns are not", () => {
+  const p = (grant) => findProblems(grant, []).join();
+  assert.match(p("grant update on public.profiles to authenticated;"), /is_admin included/);
+  assert.match(p("grant select, insert on public.profiles to authenticated;"), /is_admin included/);
+  assert.match(p("grant all on all tables in schema public to authenticated;"), /is_admin included/);
+  assert.match(p("grant update (display_name, is_admin) on public.profiles to authenticated;"), /change is_admin/);
+  assert.equal(p("grant update (display_name, bio) on public.profiles to authenticated; grant select on public.profiles to authenticated; grant all on public.profiles to service_role;"), "");
+});
+
+test("sharing data: a function without arguments that a policy asks may be run by signed-in people, and must be", () => {
+  const fn = "create or replace function public.my_team_ids() returns setof uuid language sql stable security definer set search_path = '' as $$ select 1 $$;";
+  const policy = 'create policy "notes team" on public.notes for select to authenticated using (user_id in (select public.my_team_ids()));';
+  const p = (extra) => findProblems(`${GOOD_TABLE} ${fn} ${policy} ${extra}`, iso("notes")).join();
+  assert.equal(p("revoke execute on function public.my_team_ids() from public, anon; grant execute on function public.my_team_ids() to authenticated;"), "");
+  assert.match(p("revoke execute on function public.my_team_ids() from public, anon, authenticated;"), /signed-in people must be able to run it/);
+  assert.match(p("grant execute on function public.my_team_ids() to authenticated;"), /callable by public, anon/);
+  // Not used in a policy: closed to everyone.
+  assert.match(findProblems(`${fn} revoke execute on function public.my_team_ids() from public, anon;`, []).join(), /callable by authenticated/);
 });

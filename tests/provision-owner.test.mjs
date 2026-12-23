@@ -217,22 +217,23 @@ test('make-owner.mjs: --help exits 0, a missing folder exits 2', () => {
 
 const template = async (rel) => readFile(path.join(root, 'template', rel), 'utf8');
 
-test('template: isAdminUser never looks at an email address', async () => {
-  const admin = await template('src/lib/admin.ts');
-  const fn = admin.slice(admin.indexOf('export async function isAdminUser'), admin.indexOf('export async function requireAdmin'));
+test('template: who is admin is never decided from an email address', async () => {
+  const session = await template('src/lib/session.ts');
+  const fn = session.slice(session.indexOf('export const getIsAdmin'));
   assert.match(fn, /is_admin/);
-  assert.ok(!/ADMIN_EMAIL|user\.email|\.email\b/.test(fn), 'isAdminUser must not trust an email address');
+  assert.ok(!/ADMIN_EMAIL|user\.email|\.email\b/.test(fn), 'getIsAdmin must not trust an email address');
 });
 
 test('template: sign-up refuses the owner email, and all email sign-ups while Google sign-in is on', async () => {
   const signup = await template('src/lib/auth/server-signup.ts');
   assert.match(signup, /process\.env\.ADMIN_EMAIL/);
   assert.match(signup, /status: 403/);
-  assert.match(signup, /Sign in with the account Shipyard created/);
+  // The same words as for any taken address: they must not tell a stranger which one is the owner's.
+  assert.match(signup, /if \(isOwner\) return EXISTS;/);
   assert.match(signup, /GOOGLE_SIGNIN_ENABLED/);
   // The refusals come before any account is created.
-  assert.ok(signup.indexOf('ADMIN_EMAIL') < signup.indexOf('createUser'));
-  assert.ok(signup.indexOf('if (GOOGLE_SIGNIN_ENABLED)') < signup.indexOf('createUser'));
+  assert.ok(signup.indexOf('ADMIN_EMAIL') < signup.indexOf('return starterSignup('));
+  assert.ok(signup.indexOf('if (GOOGLE_SIGNIN_ENABLED)') < signup.indexOf('return starterSignup('));
   const route = await template('src/app/api/auth/signup/route.ts');
   assert.match(route, /result\.status/);
 });

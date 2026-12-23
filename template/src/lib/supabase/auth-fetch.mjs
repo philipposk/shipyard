@@ -6,10 +6,16 @@
 // the visitor sees a spinner or a bare timeout page.
 // Plain JavaScript on purpose: `npm test` loads this file directly, without a build step.
 
+/** Set by src/proxy.ts on the request when the sign-in check did not answer, so the page does not wait for it a second time. */
+export const SIGN_IN_UNAVAILABLE_HEADER = "x-sign-in-unavailable";
+
 export const AUTH_TIMEOUT_MS = 20_000;
 export const AUTH_TIMEOUT_MESSAGE = "Sign-in isn't responding, try again in a few minutes.";
 export const AUTH_REQUEST_MS = 3_000;
 export const AUTH_DEADLINE_MS = 5_000;
+// Work that changes something (making an account, sending its email, deleting it) gets longer: giving up early would
+// tell the person it failed while Supabase may still finish it.
+export const SERVER_WORK_MS = 25_000;
 
 /** @param {RequestInfo | URL} input */
 function urlOf(input) {
@@ -49,6 +55,11 @@ export function authTimeoutFetch(base = fetch, ms = AUTH_TIMEOUT_MS) {
 
 /** One Supabase Auth request from the server. Does not apply to storage or data reads. */
 export function authRequestFetch(base = fetch, ms = AUTH_REQUEST_MS) {
+  return limitedFetch(ms, true, undefined, base);
+}
+
+/** Server calls that create, email or delete an account. Same rule as above, with the longer limit. */
+export function serverWorkFetch(base = fetch, ms = SERVER_WORK_MS) {
   return limitedFetch(ms, true, undefined, base);
 }
 

@@ -11,7 +11,7 @@ const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
 
 test('template vercel.json pins functions to fra1 (next to the default eu-central-1 database)', () => {
   assert.deepEqual(JSON.parse(read('template/vercel.json')).regions, ['fra1']);
-  assert.match(read('scripts/provision-supabase.mjs'), /default eu-central-1/);
+  assert.match(read('scripts/provision-supabase.mjs'), /eu-central-1 when there is none/);
 });
 
 test('the review skill measures every main screen with the speed reference', () => {
@@ -26,7 +26,7 @@ test('tap-timing.mjs parses', () => {
 
 test('the speed guide covers per-row privacy rules and new-app runs the check', () => {
   const speed = read('skills/review/references/speed.md');
-  for (const s of ['(select auth.uid())', 'allowed_ids()', 'rls-speed.mjs', 'explain analyze']) assert.ok(speed.includes(s), s);
+  for (const s of ['(select auth.uid())', 'my_library_ids()', 'rls-speed.mjs', 'explain analyze']) assert.ok(speed.includes(s), s);
   assert.match(read('skills/new-app/SKILL.md'), /rls-speed\.mjs/);
   execFileSync(process.execPath, ['--check', path.join(ROOT, 'scripts/rls-speed.mjs')]);
 });

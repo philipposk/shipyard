@@ -44,7 +44,7 @@ before(async () => {
   await mkdir(path.join(appDir, 'src', 'lib'), { recursive: true });
   await writeFile(path.join(appDir, '.shipyard-app.json'), JSON.stringify({ slug: 'capture-app', name: 'Capture App', description: 'A test app.' }));
   await writeFile(path.join(appDir, 'package.json'), '{"name":"capture-app","private":true}');
-  await writeFile(path.join(appDir, '.gitignore'), '.shipyard/\n');
+  await writeFile(path.join(appDir, '.gitignore'), '.shipyard/\ndesign-input/\n');
   await symlink(path.join(path.resolve(APP), 'node_modules'), path.join(appDir, 'node_modules'), 'dir');
   for (const rel of ['src/app/globals.css', 'src/lib/theme.ts']) await cp(path.join(root, 'template', rel), path.join(appDir, rel));
   await writeFile(path.join(appDir, 'src', 'lib', 'constants.ts'), 'export const SITE_NAME = "Hearth Bakery";\nexport const SITE_TAGLINE = "Fresh bread, baked slowly.";\n');
@@ -151,6 +151,57 @@ test('url capture: a missing page, an unreachable site and a bad address are exp
   await mkdir(bare, { recursive: true });
   await writeFile(path.join(bare, '.shipyard-app.json'), JSON.stringify({ slug: 'bare' }));
   await assert.rejects(captureUrl({ url: `${server.origin}/`, appDir: bare }), /npm install/);
+});
+
+test('url capture: a cookie notice does not decide the accent colour or the corners', { skip }, async () => {
+  const plain = await capture('/');
+  const notice = await capture('/cookies');
+  assert.equal(notice.tokens.light.accent, plain.tokens.light.accent);
+  assert.deepEqual(notice.tokens.radius, plain.tokens.radius);
+});
+
+test('url capture: a page that never stops working is given up in time', { skip, timeout: 60_000 }, async () => {
+  const from = Date.now();
+  await assert.rejects(captureUrl({ url: `${server.origin}/busy`, appDir, totalMs: 6_000 }), /never finished|too long/);
+  assert.ok(Date.now() - from < 25_000, `took ${Date.now() - from} ms`);
+});
+
+test('url capture: a download or raw data is not a web page', { skip }, async () => {
+  await assert.rejects(capture('/app.zip'), /a file to download|does not open a web page/);
+  await assert.rejects(capture('/data.json'), /does not open a web page/);
+});
+
+test('logo sheet: every size shows the whole mark, down to 16 pixels', { skip }, async () => {
+  const { launchChromium, loadPlaywright } = await import('../scripts/design/capture/browser.mjs');
+  const { logoSheetPage } = await import('../scripts/design/capture/logo.mjs');
+  const drawing = (tile, dot) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g"><stop stop-color="${dot}"/></linearGradient></defs><rect width="512" height="512" fill="${tile}"/><circle cx="256" cy="256" r="150" fill="url(#g)"/></svg>`;
+  const browser = await launchChromium(await loadPlaywright(appDir));
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 500 } });
+    await page.setContent(logoSheetPage({ light: drawing('#112233', '#ff0000'), dark: drawing('#445566', '#00ff00') }));
+    const marks = await page.$$('.big svg.a, .sizes svg.a, .tab svg.a, .circle > svg');
+    assert.equal(marks.length, 16);
+    const png = (await page.screenshot({ fullPage: true })).toString('base64');
+    const centres = [];
+    for (const m of marks) {
+      const b = await m.boundingBox();
+      centres.push([Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)]);
+    }
+    const colours = await page.evaluate(async ({ src, at }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${src}`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const x = c.getContext('2d');
+      x.drawImage(img, 0, 0);
+      return at.map(([px, py]) => [...x.getImageData(px, py, 1, 1).data].slice(0, 3).join(','));
+    }, { src: png, at: centres });
+    assert.deepEqual(colours, [...Array(8).fill('255,0,0'), ...Array(8).fill('0,255,0')]);
+  } finally {
+    await browser.close();
+  }
 });
 
 test('icons: draws icon.svg and four PNGs of the right sizes from the app name and accent', { skip }, async () => {

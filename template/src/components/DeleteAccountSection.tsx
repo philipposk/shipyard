@@ -35,8 +35,8 @@ export function DeleteAccountSection() {
 
   return (
     <section className="card card-pad space-y-4" aria-labelledby="delete-heading">
-      <h2 id="delete-heading" className="m-0">Delete account</h2>
-      <p className="m-0 muted">
+      <h2 id="delete-heading">Delete account</h2>
+      <p className="muted">
         {SHARED
           ? "This removes everything you saved in this app. Your login stays, because other apps use it too. It cannot be undone."
           : "This removes your account and everything you saved. It cannot be undone."}

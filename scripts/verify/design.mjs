@@ -1,9 +1,10 @@
 // Check (no network): the app's own design rules. Runs the app's scripts/design-check.mjs, which looks in src/
 // for hard-coded colours, gradients, em dashes, emoji, placeholder text, fake numbers, native pop-ups,
 // small inputs and "Tip:" boxes. The same script runs in the app's CI.
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { run } from '../lib/run.mjs';
+import { PLUGIN_ROOT } from '../lib/paths.mjs';
 import { pass, failed, skip } from './util.mjs';
 
 const MAX_SHOWN = 15;
@@ -24,12 +25,26 @@ const PLAIN = {
   'brand-name-typed': 'a word that is also the app\'s name',
 };
 
+/** Is the share picture still the template's? It carries the app's name once design-icons.mjs has drawn it. */
+async function hasStarterIcons(appDir) {
+  const picture = path.join('public', 'og-image.png');
+  const [own, starter] = await Promise.all([path.join(appDir, picture), path.join(PLUGIN_ROOT, 'template', picture)]
+    .map((file) => readFile(file).catch(() => null)));
+  return Boolean(own && starter?.equals(own));
+}
+
 export async function check(ctx) {
   const name = 'design';
   // Relative path on purpose: see the secrets check (a symlinked folder would otherwise make the script do nothing).
   const script = path.join('scripts', 'design-check.mjs');
   const hasScript = await stat(path.join(ctx.appDir, script)).then(() => true, () => false);
-  if (!hasScript) return skip(name, 'this app has no scripts/design-check.mjs (it was made with an older Shipyard; copy it from the template)');
+  if (!hasScript) return skip(name, 'this app has no scripts/design-check.mjs (it was made with an older Shipyard; bring it up to date with update-app.mjs)');
+
+  if (await hasStarterIcons(ctx.appDir)) {
+    return failed(name, 'the app still has the starter icon and share picture', [
+      'the letter "A" is the logo, the phone icon and the picture shown when the link is shared; draw this app\'s own with: node <plugin>/scripts/design-icons.mjs <app folder>',
+    ]);
+  }
 
   const res = await run(process.execPath, [script, '--json'], { cwd: ctx.appDir, timeoutMs: 60_000 });
   let parsed = null;

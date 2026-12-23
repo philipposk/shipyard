@@ -61,6 +61,9 @@ export async function cleanBundles({ tmpRoot = os.tmpdir(), since }) {
   return removed;
 }
 
+/** The engine loads its fonts from Google while it renders. Without them it stops with a message that looks like low memory. */
+const NO_FONTS_RE = /fonts\.(?:gstatic|googleapis)\.com|net::ERR_|Failed to fetch/i;
+
 /** Remotion says "disk space is low" when the computer runs out of memory too. */
 const OUT_OF_ROOM_RE = /disk space is low|Could not extract frame from compositor|ENOSPC|heap out of memory|Cannot allocate memory/i;
 
@@ -140,7 +143,10 @@ export async function renderOne({ run, videoDir, spec, strict = false, quiet = t
     const dead = /dead air/.test(text);
     let error = `The render failed. Last lines from the engine:\n${tailLines(text, 8)}`;
     if (dead) error = `The render has dead air (a frozen stretch over half a second) and strict mode is on. ${tailLines(text, 3)}`;
-    else if (OUT_OF_ROOM_RE.test(text)) {
+    else if (NO_FONTS_RE.test(text) && !/ENOSPC|out of memory|Cannot allocate memory|disk space is low|Could not extract frame/i.test(text)) {
+      error = 'The render could not load its fonts: there is no internet connection, or this network blocks fonts.gstatic.com. '
+        + `Go online or use another network, then render again. If other pages load fine, the computer may be short of memory: try --low-memory.\n${tailLines(text, 3)}`;
+    } else if (OUT_OF_ROOM_RE.test(text)) {
       error = 'The computer ran out of memory or disk space during the render (Remotion says "disk space is low" for both). '
         + `Close other apps, free some disk space, then render again with --low-memory${lowMemory ? ' (it was already on: make the capture or the video shorter)' : ''}.\n${tailLines(text, 3)}`;
     }

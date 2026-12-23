@@ -40,16 +40,24 @@ export async function deleteOwnRows(admin, userId, tables) {
  *   schema: string,
  *   hooks: import("./run-hooks.mjs").PreDeleteHook[],
  *   tables: { table: string, column: string }[],
+ *   deleteFiles?: (userId: string) => Promise<void>,
  *   logError?: (...args: unknown[]) => void,
  * }} input
  * @returns {Promise<DeleteResult>}
  */
-export async function deleteAccountCore({ admin, user, schema, hooks, tables, logError = console.error }) {
+export async function deleteAccountCore({ admin, user, schema, hooks, tables, deleteFiles, logError = console.error }) {
   // The last admin cannot delete themselves: nobody would be left to run the app.
-  const { data: profile } = await admin.from("profiles").select("is_admin").eq("id", user.id).maybeSingle();
+  // If that cannot be checked, stop.
+  const unknown = { ok: false, status: 503, error: "We could not check your account just now, so nothing was deleted. Try again in a minute." };
+  const { data: profile, error: profileError } = await admin.from("profiles").select("is_admin").eq("id", user.id).maybeSingle();
+  if (profileError) {
+    logError("account delete: reading the profile failed:", profileError.message);
+    return /** @type {DeleteResult} */ (unknown);
+  }
   if (profile?.is_admin === true) {
-    const { count } = await admin.from("profiles").select("id", { count: "exact", head: true }).eq("is_admin", true);
-    if ((count ?? 0) <= 1) {
+    const { count, error: countError } = await admin.from("profiles").select("id", { count: "exact", head: true }).eq("is_admin", true);
+    if (countError || typeof count !== "number") return /** @type {DeleteResult} */ (unknown);
+    if (count <= 1) {
       return {
         ok: false,
         status: 409,
@@ -66,6 +74,14 @@ export async function deleteAccountCore({ admin, user, schema, hooks, tables, lo
       status: 502,
       error: `We could not ${ran.failed.label}, so your account was not deleted. Try again in a minute.`,
     };
+  }
+
+  // Files after the hooks: a hook that fails must leave everything in place.
+  try {
+    await deleteFiles?.(user.id);
+  } catch (e) {
+    logError("account delete: removing files failed:", e instanceof Error ? e.message : e);
+    return { ok: false, status: 502, error: "We could not delete your files, so your account was not deleted. Try again in a minute." };
   }
 
   if (schema !== "public") {

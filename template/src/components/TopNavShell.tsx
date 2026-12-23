@@ -1,16 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { AppMark } from "./AppMark";
 import { BottomNav } from "./BottomNav";
 import { MobileMenu } from "./MobileMenu";
 import { SignOutButton } from "./SignOutButton";
 import { SkipLink } from "./SkipLink";
 import { ThemeToggle } from "./ThemeToggle";
+import { useMenu } from "./use-menu";
 import { BRAND } from "@/lib/constants";
-import { ADMIN_LINKS, NAV_ITEMS, isActivePath } from "@/lib/nav";
+import { ADMIN_LINKS, LEGAL_LINKS, NAV_ITEMS, isActivePath } from "@/lib/nav";
 
 interface TopNavShellProps {
   children: React.ReactNode;
@@ -27,32 +26,8 @@ interface TopNavShellProps {
  * with the page centred at the content width. On phones it turns into the top bar plus a tab bar at the bottom.
  */
 export function TopNavShell({ children, userLabel, activeHref, isAdmin = false }: TopNavShellProps) {
-  const pathname = usePathname();
+  const { open: menuOpen, toggle, ref: menuRef, buttonRef, pathname } = useMenu();
   const current = activeHref ?? pathname;
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [lastPath, setLastPath] = useState(pathname);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  if (pathname !== lastPath) {
-    setLastPath(pathname);
-    setMenuOpen(false);
-  }
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointer = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen]);
 
   return (
     <>
@@ -79,12 +54,13 @@ export function TopNavShell({ children, userLabel, activeHref, isAdmin = false }
             <ThemeToggle />
             <div className="tn-account" ref={menuRef}>
               <button
+                ref={buttonRef}
                 type="button"
                 className="btn btn-ghost px-2"
                 aria-haspopup="true"
                 aria-expanded={menuOpen}
                 aria-label="Account"
-                onClick={() => setMenuOpen((o) => !o)}
+                onClick={toggle}
               >
                 <span
                   className="grid place-items-center rounded-full font-bold shrink-0"
@@ -96,7 +72,7 @@ export function TopNavShell({ children, userLabel, activeHref, isAdmin = false }
               </button>
               {menuOpen && (
                 <div className="popover tn-account-menu">
-                  {userLabel ? <p className="muted m-0 px-3 py-2 text-sm truncate">{userLabel}</p> : null}
+                  {userLabel ? <p className="muted px-3 py-2 text-sm truncate">{userLabel}</p> : null}
                   <Link href="/settings" className="menu-item">
                     Settings
                   </Link>
@@ -106,6 +82,11 @@ export function TopNavShell({ children, userLabel, activeHref, isAdmin = false }
                         {l.label}
                       </Link>
                     ))}
+                  {LEGAL_LINKS.map((l) => (
+                    <Link key={l.href} href={l.href} className="menu-item">
+                      {l.label}
+                    </Link>
+                  ))}
                   <SignOutButton className="menu-item" />
                 </div>
               )}

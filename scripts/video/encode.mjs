@@ -66,6 +66,9 @@ export function defaultWebName(renderName) {
   return base;
 }
 
+/** The tag of a render, without theme, music and cut: "howto-light-nomusic" -> "howto". Two tags are two different videos. */
+export const renderTag = (renderName) => String(renderName).replace(/-(?:light|dark)(?:-.*)?$/, '');
+
 /** File names we are willing to publish under: short, lower case, no brand or path characters. */
 export const WEB_NAME_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
@@ -104,7 +107,7 @@ export function jsxSnippet({ base, captions = true, label = 'Product video', lan
     `<video controls playsInline preload="none" poster="/video/${base}.jpg" aria-label="${label}" style={{ width: "100%", height: "auto" }}>`,
     `  <source src="/video/${base}.mp4" type="video/mp4" />`,
   ];
-  if (captions) lines.push(`  <track kind="captions" src="/video/demo.vtt" srcLang="${track.lang}" label="${track.label}" />`);
+  if (captions) lines.push(`  <track kind="captions" src="/video/${base}.vtt" srcLang="${track.lang}" label="${track.label}" />`);
   lines.push('</video>', '<p>Narrated with an AI voice.</p>');
   return lines.join('\n');
 }
@@ -116,7 +119,7 @@ export function htmlSnippet({ base, captions = true, label = 'Product video', la
     `<video controls playsinline preload="none" poster="/video/${base}.jpg" aria-label="${label}" style="width: 100%; height: auto">`,
     `  <source src="/video/${base}.mp4" type="video/mp4">`,
   ];
-  if (captions) lines.push(`  <track kind="captions" src="/video/demo.vtt" srclang="${track.lang}" label="${track.label}">`);
+  if (captions) lines.push(`  <track kind="captions" src="/video/${base}.vtt" srclang="${track.lang}" label="${track.label}">`);
   lines.push('</video>', '<p>Narrated with an AI voice.</p>');
   return lines.join('\n');
 }

@@ -13,7 +13,7 @@ import { missingGitignore } from './design/gitignore.mjs';
 import { loadProfile } from './lib/profile.mjs';
 import { validateTokens, autoFix } from './design/validate.mjs';
 import { withDefaults } from './design/tokens.mjs';
-import { BrowserError, launchChromium, loadPlaywright } from './design/capture/browser.mjs';
+import { BrowserError, launchForInternet, loadPlaywright } from './design/capture/browser.mjs';
 import { extractPageData } from './design/capture/extract.mjs';
 import { buildDraft, describeDraft } from './design/capture/draft.mjs';
 
@@ -22,6 +22,7 @@ const PHONE = { width: 390, height: 844 };
 const NETWORK_IDLE_CAP_MS = 20_000;
 const NAV_TIMEOUT_MS = 30_000;
 const TOTAL_CAP_MS = 120_000;
+const CLOSE_MS = 5_000;
 
 const HELP = `
 Draft a look from a website you like, as a starting point.
@@ -91,6 +92,21 @@ async function pickLanguages(config) {
   return fromProfile.length > 0 ? fromProfile : ['en'];
 }
 
+const TOO_LONG = 'That page keeps the browser busy and never finished, so I stopped. Try another page of the same site, or send me a screenshot of it.';
+
+/** Wait for `work`, but never past `ms`. A page with an endless loop blocks the browser, so nothing inside it can stop it. */
+export async function within(work, ms, message = TOO_LONG) {
+  let timer;
+  work.catch(() => {}); // if the time runs out first, its own error comes later and has no reader
+  try {
+    return await Promise.race([work, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new ProvisionError(message)), Math.max(0, ms));
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Load the page once and read it. Returns { data, finalUrl, status }. Clicks nothing, closes nothing on the page. */
 async function readPage(browser, url, { width, height, scheme, screenshot, deadline }) {
   const context = await browser.newContext({
@@ -112,11 +128,14 @@ async function readPage(browser, url, { width, height, scheme, screenshot, deadl
       if (/ERR_NAME_NOT_RESOLVED/.test(why)) throw new ProvisionError('I could not find that website. Check the spelling of the address and your internet connection.');
       if (/ERR_UNSAFE_PORT/.test(why)) throw new ProvisionError('Browsers refuse to open addresses with that port number. Check the address.');
       if (/ERR_CONNECTION_REFUSED/.test(why)) throw new ProvisionError('The website refused the connection. Is the address right, and is it running?');
+      if (/Download is starting/i.test(why)) throw new ProvisionError('That address is a file to download, not a web page. Give the address of a page you can look at.');
       if (/Timeout/i.test(why)) throw new ProvisionError('The page took too long to open (more than 30 seconds).');
       throw new ProvisionError(`I could not open that page: ${why.slice(0, 160)}`);
     }
     const status = response?.status() ?? 0;
+    const type = String(response?.headers()['content-type'] ?? '').toLowerCase();
     if (status >= 400) throw new ProvisionError(`The website answered with an error (status ${status}), so there is nothing to copy the look from.`);
+    if (type && !/html/.test(type)) throw new ProvisionError('That address does not open a web page (it gives a file or raw data). Give the address of a page you can look at.');
     await page.waitForLoadState('networkidle', { timeout: Math.min(NETWORK_IDLE_CAP_MS, Math.max(1000, deadline - Date.now())) }).catch(() => {});
     await page.evaluate(() => (document.fonts && document.fonts.ready ? document.fonts.ready.then(() => true) : true)).catch(() => {});
     await page.waitForTimeout(400);
@@ -124,14 +143,14 @@ async function readPage(browser, url, { width, height, scheme, screenshot, deadl
     if (screenshot) await page.screenshot({ path: screenshot, type: 'png' });
     return { data, finalUrl: page.url(), status };
   } finally {
-    await context.close().catch(() => {});
+    await within(context.close(), CLOSE_MS).catch(() => {});
   }
 }
 
 /**
  * captureUrl({ url, appDir, onProgress }) -> { ok, draftPath, desktopPng, phonePng, tokens, summary: [lines], ... }
  */
-export async function captureUrl({ url, appDir, onProgress = () => {} }) {
+export async function captureUrl({ url, appDir, onProgress = () => {}, totalMs = TOTAL_CAP_MS }) {
   const address = checkUrl(url);
   const config = await readAppConfig(appDir);
   const languages = await pickLanguages(config);
@@ -142,26 +161,27 @@ export async function captureUrl({ url, appDir, onProgress = () => {} }) {
   const desktopPng = path.join(outDir, 'url-desktop.png');
   const phonePng = path.join(outDir, 'url-phone.png');
   const draftPath = path.join(outDir, 'url-draft.tokens.json');
-  const deadline = Date.now() + TOTAL_CAP_MS;
+  const deadline = Date.now() + totalMs;
+  const read = (options) => within(readPage(browser, address, { ...options, deadline }), deadline - Date.now());
 
-  const browser = await launchChromium(playwright);
+  const { browser, sandboxed } = await launchForInternet(playwright);
   let desktop;
   let phone;
   let dark = null;
   let finalUrl = address;
   try {
     onProgress('Opening the page on a computer-sized screen...');
-    ({ data: desktop, finalUrl } = await readPage(browser, address, { ...DESKTOP, scheme: 'light', screenshot: desktopPng, deadline }));
+    ({ data: desktop, finalUrl } = await read({ ...DESKTOP, scheme: 'light', screenshot: desktopPng }));
     onProgress('Opening it on a phone-sized screen...');
-    ({ data: phone } = await readPage(browser, address, { ...PHONE, scheme: 'light', screenshot: phonePng, deadline }));
+    ({ data: phone } = await read({ ...PHONE, scheme: 'light', screenshot: phonePng }));
     onProgress('Checking if the site has a dark mode...');
     try {
-      ({ data: dark } = await readPage(browser, address, { ...DESKTOP, scheme: 'dark', deadline }));
+      ({ data: dark } = await read({ ...DESKTOP, scheme: 'dark' }));
     } catch {
       dark = null; // the light reading is enough
     }
   } finally {
-    await browser.close().catch(() => {});
+    await within(browser.close(), CLOSE_MS).catch(() => {});
   }
 
   const draft = buildDraft({ desktop, phone, dark });
@@ -204,6 +224,7 @@ export async function captureUrl({ url, appDir, onProgress = () => {} }) {
     guesses: draft.reasons,
     hasOwnDark: draft.hasOwnDark,
     gitignoreWarning,
+    sandboxed,
   };
 }
 
@@ -224,6 +245,7 @@ export async function main(args) {
   for (const line of r.summary) log.info(line);
   log.info(`Screenshots: ${r.desktopPng}`);
   log.info(`             ${r.phonePng}`);
+  if (!r.sandboxed) log.info('This computer does not allow the browser\'s extra protection for unknown sites, so the page was opened without it. Only open sites you trust here.');
   if (r.gitignoreWarning) log.warn(r.gitignoreWarning);
   if (!r.ok) for (const e of r.errors) log.fail(e);
   log.info('Look at the two screenshots, then tell me what to change before I apply it.');

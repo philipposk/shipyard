@@ -29,8 +29,7 @@ create policy "profiles update own" on public.profiles
 -- Column-level permissions: a row policy alone cannot stop someone changing `is_admin` on their own row.
 -- Signed-in users may write only the columns below; `is_admin` can only be changed from the Supabase dashboard
 -- or with the server key.
-revoke all on public.profiles from anon;
-revoke insert, update on public.profiles from authenticated;
+revoke all on public.profiles from anon, authenticated;
 grant select on public.profiles to authenticated;
 grant insert (id, display_name, bio, onboarding_complete) on public.profiles to authenticated;
 grant update (display_name, bio, onboarding_complete) on public.profiles to authenticated;
@@ -53,11 +52,11 @@ begin
   insert into public.profiles (id, display_name)
   values (
     new.id,
-    coalesce(
+    left(coalesce(
       nullif(new.raw_user_meta_data ->> 'full_name', ''),
       nullif(split_part(coalesce(new.email, ''), '@', 1), ''),
       'User'
-    )
+    ), 100)
   )
   on conflict (id) do nothing;
   return new;

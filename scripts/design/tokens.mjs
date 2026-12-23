@@ -50,6 +50,9 @@ export const DETAILS = {
   header: { plain: 'no bar behind it', bar: 'on a card-coloured bar with a line underneath', centered: 'the app name in the middle, actions on the right' },
 };
 
+/** The end of a "use this look" sentence: the picture shows the look's own menu, so the sentence names it. */
+export const menuWords = (nav) => (WORDS.nav[nav] ? `, with its menu (${WORDS.nav[nav]})` : '');
+
 /** Plain words for the layout choices (DESIGN.md, summaries, the gallery). */
 export const WORDS = {
   nav: { 'bottom-nav': 'tabs at the bottom', sidebar: 'a menu on the left', 'top-nav': 'links in the top bar' },
@@ -85,7 +88,7 @@ export const COLOR_WORDS = {
   card: 'card background',
   muted: 'grey text',
   line: 'thin lines',
-  lineStrong: 'input borders',
+  lineStrong: 'button outlines',
   accent: 'accent colour',
   accentContrast: 'text on accent buttons',
   focus: 'keyboard focus outline',

@@ -18,6 +18,19 @@ if (cursor.version !== claude.version) problems.push(`versions differ: claude=${
 const tag = (process.env.TAG || '').replace(/^v/, '');
 if (tag && tag !== claude.version) problems.push(`tag v${tag} does not match plugin version ${claude.version}`);
 
+// A release names its changes, and later updates of apps need to know its files (scripts/update/history.br).
+const changelog = existsSync(path.join(ROOT, 'CHANGELOG.md')) ? readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8') : '';
+if (changelog && !/^## Not released yet/m.test(changelog)) {
+  if (!changelog.includes(`## What changed in ${claude.version}\n`)) problems.push(`CHANGELOG.md has no "What changed in ${claude.version}" section`);
+  const { loadHistory, currentFiles, HISTORY_FILE } = await import('./update/history.mjs');
+  if (existsSync(HISTORY_FILE) && !process.env.SHIPYARD_ROOT) {
+    const history = await loadHistory();
+    const files = history.versions[claude.version] ?? {};
+    const now = await currentFiles();
+    if (Object.keys(files).length !== now.size || [...now].some(([rel, text]) => history.texts[files[rel]] !== text)) problems.push(`scripts/update/history.br does not hold the files of ${claude.version}: run node scripts/update/make-history.mjs`);
+  }
+}
+
 const skillsDir = path.join(ROOT, 'skills');
 const skills = readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory() && !/^[._]/.test(d.name));
 if (skills.length === 0) problems.push('skills/ has no skill folders');
@@ -33,7 +46,8 @@ for (const d of skills) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(d.name) || d.name.length > 64) problems.push(`skills/${d.name}: name must be lowercase letters, digits and single hyphens, at most 64 characters`);
   let desc = fm[1].match(/^description:\s*(.+)$/m)?.[1].trim() ?? '';
   if (desc.startsWith('"')) { try { desc = JSON.parse(desc); } catch { problems.push(`skills/${d.name}/SKILL.md description is not a valid quoted string`); } }
-  if (desc.length > 1024) problems.push(`skills/${d.name}/SKILL.md description is ${desc.length} characters (the limit is 1024)`);
+  // Every session loads all descriptions, and Claude Code drops some when they take over 1% of its memory.
+  if (desc.length > 300) problems.push(`skills/${d.name}/SKILL.md description is ${desc.length} characters (keep it at 300 or less)`);
   if (!readFileSync(file, 'utf8').includes('INSTALL.md')) problems.push(`skills/${d.name}/SKILL.md does not point a standalone install at INSTALL.md`);
 }
 

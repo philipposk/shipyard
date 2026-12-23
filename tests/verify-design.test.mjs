@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
+import { cp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { check } from '../scripts/verify/design.mjs';
 import { CHECK_NAMES } from '../scripts/verify/index.mjs';
 import { run } from '../scripts/lib/run.mjs';
@@ -69,8 +69,15 @@ test('a folder without src fails with a plain message', async (t) => {
   assert.match(r.problems.join(' '), /src folder/);
 });
 
-test('the real template passes the plugin check', async () => {
-  const r = await check(ctxFor(TEMPLATE));
+test('the starter icon fails, and the real template with its own picture passes', async (t) => {
+  const starter = await check(ctxFor(TEMPLATE));
+  assert.equal(starter.ok, false);
+  assert.match(starter.problems.join(' '), /design-icons\.mjs/);
+  const dir = await tempDir('shipyard-verify-design-');
+  t.after(() => removeDir(dir));
+  await cp(TEMPLATE, dir, { recursive: true, filter: (f) => !/node_modules|\.next/.test(f) });
+  await writeFile(path.join(dir, 'public', 'og-image.png'), 'own picture');
+  const r = await check(ctxFor(dir));
   assert.equal(r.ok, true, JSON.stringify(r));
 });
 

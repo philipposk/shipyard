@@ -1,5 +1,6 @@
 import { AppHeader } from "./AppHeader";
 import { BottomNav } from "./BottomNav";
+import { SiteFooter } from "./SiteFooter";
 import { SidebarShell } from "./SidebarShell";
 import { TopNavShell } from "./TopNavShell";
 import { LAYOUT, type Layout } from "@/lib/constants";
@@ -19,13 +20,15 @@ interface AppShellProps {
   activeHref?: string;
   /** Show the admin links in the account menu. Normally left out: signed-in pages look it up themselves. */
   isAdmin?: boolean;
+  /** Let a public page use the whole content width on a computer (the home page does). */
+  wide?: boolean;
 }
 
 /**
  * Wraps every page. Public pages (and signed-in pages with nav={false}) get a simple top bar.
  * Signed-in pages get the layout chosen when the app was created: "bottom-nav", "sidebar" or "top-nav".
  */
-export async function AppShell({ children, signedIn = false, userLabel, nav = true, layout = LAYOUT, activeHref, isAdmin }: AppShellProps) {
+export async function AppShell({ children, signedIn = false, userLabel, nav = true, layout = LAYOUT, activeHref, isAdmin, wide = false }: AppShellProps) {
   // Only signed-in pages with a menu need to know. The design preview passes isAdmin={false} so it needs no database.
   const admin = isAdmin ?? (signedIn && nav ? await getIsAdmin() : false);
 
@@ -33,9 +36,10 @@ export async function AppShell({ children, signedIn = false, userLabel, nav = tr
     return (
       <>
         <AppHeader signedIn={signedIn} menu={nav} layout={layout} isAdmin={admin} />
-        <main id="main-content" tabIndex={-1} className="app-main">
+        <main id="main-content" tabIndex={-1} className={wide ? "app-main app-wide" : "app-main"}>
           {children}
         </main>
+        {signedIn ? null : <SiteFooter />}
       </>
     );
   }

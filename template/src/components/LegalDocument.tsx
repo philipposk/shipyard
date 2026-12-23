@@ -20,7 +20,7 @@ export function LegalDocument({ title, sections, updatedAt, controller }: LegalD
   return (
     <article className="legal">
       <h1 className="page-title">{title}</h1>
-      <p className="muted m-0">Last updated {formatLegalDate(updatedAt)}</p>
+      <p className="muted">Last updated {formatLegalDate(updatedAt)}</p>
       <p className="legal-who">
         Provided by <strong>{who.name}</strong>
         {place ? `, ${place}` : ""}.

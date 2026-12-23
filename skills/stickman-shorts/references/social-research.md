@@ -8,7 +8,7 @@ Use these three tools to find what people are talking about (topics, questions, 
 |---|---|---|
 | A video's metadata, transcript or a reference copy to study | yt-dlp | see below |
 | Search or read Reddit, YouTube, X, Facebook, Instagram, GitHub, the web | Agent-Reach | `agent-reach <channel> <action> ...`, `agent-reach read <url>` |
-| Bulk or structured data no free route gives (all comments of a post, a hashtag feed, profile stats) | An Apify actor from the [social-media-scraping-apis](https://github.com/cporter202/social-media-scraping-apis) list | `apify_run.sh <owner/actor> input.json 10` |
+| Bulk or structured data no free route gives (all comments of a post, a hashtag feed, profile stats) | An Apify actor from the [social-media-scraping-apis](https://github.com/cporter202/social-media-scraping-apis) list | a request to Apify, see below |
 
 Try them in that order. Apify costs money per run and per result; use it only for a named gap, with a small `limit`.
 

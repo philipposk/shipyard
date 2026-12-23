@@ -1,4 +1,5 @@
 // launch-email: a verified sending domain at Resend, then real emails from Supabase and from the app.
+import { resetUnproven } from './unproven-accounts.mjs';
 import path from 'node:path';
 import * as realVercel from '../lib/vercel.mjs';
 import * as supabaseApi from '../lib/supabase-api.mjs';
@@ -86,6 +87,19 @@ export function pickRegion({ requested, countryInput }) {
   return c && (isEea(c.code) || isUk(c.code)) ? 'eu-west-1' : undefined;
 }
 
+/**
+ * Can this domain send email? "verified", or "partially_verified"/"partially_failed" with the sending key in place: then
+ * only receiving, or the spare sending server, is not ready (https://resend.com/docs/dashboard/domains/introduction).
+ */
+export function canSend(domain) {
+  const status = String(domain?.status ?? '');
+  if (status === 'verified') return true;
+  if (status !== 'partially_verified' && status !== 'partially_failed') return false;
+  const sending = (domain.records ?? []).filter((r) => !/receiv/i.test(String(r.record ?? r.purpose ?? '')));
+  return sending.some((r) => r.status === 'verified') && (status === 'partially_verified' || sending.every((r) => r.status === 'verified'));
+}
+const statusOf = (domain, or) => (canSend(domain) ? 'verified' : String(domain?.status ?? or));
+
 const normalizeRecords = (records) => (Array.isArray(records) ? records : []).map((r) => ({
   purpose: String(r.record ?? ''),
   type: String(r.type ?? ''),
@@ -147,7 +161,7 @@ export async function launchEmail(opts, deps = {}) {
   }
   let full = Array.isArray(domain.records) && domain.records.length > 0 ? domain : await resend.getDomain(domain.id);
   let records = normalizeRecords(full.records);
-  let status = String(full.status ?? domain.status ?? 'not_started');
+  let status = statusOf(full, domain.status ?? 'not_started');
 
   log.step(2, total, 'The DNS records Resend needs');
   if (status !== 'verified') {
@@ -187,7 +201,7 @@ export async function launchEmail(opts, deps = {}) {
       await resend.verifyDomain(result.domainId);
       await sleep(Math.min(intervalMs, 5000));
       full = await resend.getDomain(result.domainId);
-      status = String(full.status ?? '');
+      status = statusOf(full, '');
       records = normalizeRecords(full.records);
       if (status === 'verified') break;
       if (status === 'failed') break;
@@ -355,6 +369,14 @@ export async function launchEmail(opts, deps = {}) {
         log.warn(warning);
       }
     }
+    // Accounts from before the switch were never proven. See unproven-accounts.mjs.
+    const reset = await safe(() => resetUnproven((sql) => supabaseApi.runSql(auth, ref, sql)));
+    result.accountsReset = reset;
+    if (reset > 0) {
+      const warning = `${reset} account${reset === 1 ? ' was' : 's were'} made before emails were checked. ${reset === 1 ? 'That person keeps their' : 'Those people keep their'} data, but must prove the address once: with "Forgot password?" on the sign-in page. Tell them.`;
+      result.warnings.push(warning);
+      log.warn(warning);
+    }
     if (modeFailures.length > 0) throw new ProvisionError(`Supabase is ready for confirmed sign-ups, but Vercel did not accept: ${modeFailures.join('; ')}. Run this again.`, { ...info(), reason: 'vercel' });
     await recordLaunch(appDir, { signupMode: 'verified', signupSwitchedAt: config.launch?.signupSwitchedAt || switchedAt }, { profile: profileApi });
     result.signupMode = 'verified';
@@ -362,7 +384,7 @@ export async function launchEmail(opts, deps = {}) {
   }
 
   result.next = opts.switchToVerified
-    ? 'Deploy again so the app builds with the new settings: run deploy.mjs. Then sign up with a real email address to try it.'
+    ? 'Deploy again so the app builds with the new settings: run deploy.mjs. Then run this once more (accounts made until the new version was online are reset too), and sign up with a real email address to try it.'
     : 'Next: switch sign-ups to confirmed emails with --switch-to-verified (it sets NEXT_PUBLIC_SIGNUP_MODE=verified and Supabase\'s email confirmation), then deploy again with deploy.mjs.';
   return result;
 }

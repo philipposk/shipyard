@@ -18,6 +18,10 @@ export interface SendRecord {
   subject: string;
   test: boolean;
   recipients: number;
+  /** Still to be sent: the owner can continue. */
+  waiting: number;
+  /** The connection broke while sending to them. */
+  unsure: number;
   sent_at: string;
 }
 
@@ -125,32 +129,116 @@ export async function tokenForUser(userId: string): Promise<string | null> {
   return data?.status === "subscribed" ? unsubscribeTokenFor(secretOrThrow(), userId) : null;
 }
 
-export async function recordSend(input: { subject: string; bodyMd: string; sentBy: string; test: boolean; recipients: number }): Promise<string> {
+/** Written after a test to yourself. Real sends go through startSend. */
+export async function recordTest(input: { subject: string; bodyMd: string; sentBy: string }): Promise<void> {
   const db = createSupabaseAdmin();
-  const { data, error } = await db
-    .from("newsletter_sends")
-    .insert({ subject: input.subject, body_md: input.bodyMd, sent_by: input.sentBy, test: input.test, recipients: input.recipients })
-    .select("id")
-    .single();
-  if (error || !data) throw new Error(error?.message ?? "Could not record the send");
-  return data.id as string;
+  await db.from("newsletter_sends").insert({ subject: input.subject, body_md: input.bodyMd, sent_by: input.sentBy, test: true, recipients: 1 });
 }
 
-export async function setSendRecipients(id: string, recipients: number): Promise<void> {
+/**
+ * Writes down an update and everyone who should get it, before the first email leaves. `id` is made in the browser, once
+ * per update, so pressing Send twice (two tabs, a retried request) finds the row there already: "exists".
+ */
+export async function startSend(input: { id: string; subject: string; bodyMd: string; sentBy: string; recipients: Recipient[] }): Promise<"started" | "exists"> {
   const db = createSupabaseAdmin();
-  await db.from("newsletter_sends").update({ recipients }).eq("id", id);
+  const { error } = await db
+    .from("newsletter_sends")
+    .insert({ id: input.id, subject: input.subject, body_md: input.bodyMd, sent_by: input.sentBy, test: false, recipients: 0 });
+  if (error?.code === "23505") return "exists";
+  if (error) throw new Error(error.message);
+  for (let i = 0; i < input.recipients.length; i += 500) {
+    const rows = input.recipients.slice(i, i + 500).map((r) => ({ send_id: input.id, user_id: r.user_id }));
+    const { error: listError } = await db.from("newsletter_deliveries").insert(rows);
+    if (listError) {
+      // Nothing has been sent yet: take the half-written update back so Send can be pressed again.
+      await db.from("newsletter_deliveries").delete().eq("send_id", input.id);
+      await db.from("newsletter_sends").delete().eq("id", input.id);
+      throw new Error(listError.message);
+    }
+  }
+  return "started";
+}
+
+export async function readSend(id: string): Promise<{ subject: string; body_md: string } | null> {
+  const db = createSupabaseAdmin();
+  const { data, error } = await db.from("newsletter_sends").select("subject, body_md").eq("id", id).eq("test", false).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+type DeliveryState = "waiting" | "sending" | "sent" | "unsure" | "skipped";
+
+/** The database half of deliver() for one update. */
+export function deliveriesOf(sendId: string) {
+  const db = createSupabaseAdmin();
+  const rows = () => db.from("newsletter_deliveries");
+  const setState = (state: DeliveryState) => rows().update({ state, updated_at: new Date().toISOString() }).eq("send_id", sendId);
+  return {
+    async nextWaiting(limit: number): Promise<string[]> {
+      const { data, error } = await rows().select("user_id").eq("send_id", sendId).eq("state", "waiting").order("user_id").limit(limit);
+      if (error) throw new Error(error.message);
+      return (data ?? []).map((r) => r.user_id as string);
+    },
+    /** Only the people this call really took: the database changes each row once. */
+    async claim(ids: string[]): Promise<string[]> {
+      if (ids.length === 0) return [];
+      const { data, error } = await setState("sending").eq("state", "waiting").in("user_id", ids).select("user_id");
+      if (error) throw new Error(error.message);
+      return (data ?? []).map((r) => r.user_id as string).sort();
+    },
+    async settle(ids: string[], state: "waiting" | "sent" | "unsure" | "skipped"): Promise<void> {
+      const { error } = await setState(state).in("user_id", ids);
+      if (error) throw new Error(error.message);
+    },
+    /** People taken by a send that was cut off: it is not known whether their email left. */
+    async releaseStale(minutes = 10): Promise<void> {
+      const before = new Date(Date.now() - minutes * 60 * 1000).toISOString();
+      const { error } = await setState("unsure").eq("state", "sending").lt("updated_at", before);
+      if (error) throw new Error(error.message);
+    },
+  };
+}
+
+async function countDeliveries(sendId: string, states: DeliveryState[]): Promise<number> {
+  const db = createSupabaseAdmin();
+  const { count, error } = await db
+    .from("newsletter_deliveries")
+    .select("user_id", { count: "exact" })
+    .eq("send_id", sendId)
+    .in("state", states)
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
+/** Stores how many people have got an update so far. */
+export async function saveProgress(sendId: string): Promise<{ sent: number; waiting: number }> {
+  const sent = await countDeliveries(sendId, ["sent"]);
+  const db = createSupabaseAdmin();
+  const { error } = await db.from("newsletter_sends").update({ recipients: sent }).eq("id", sendId);
+  if (error) throw new Error(error.message);
+  return { sent, waiting: await countDeliveries(sendId, ["waiting"]) };
 }
 
 export async function recentSends(limit = 10): Promise<SendRecord[]> {
   const db = createSupabaseAdmin();
-  const { data } = await db.from("newsletter_sends").select("id, subject, test, recipients, sent_at").order("sent_at", { ascending: false }).limit(limit);
-  return (data ?? []) as SendRecord[];
+  const { data, error } = await db.from("newsletter_sends").select("id, subject, test, recipients, sent_at").order("sent_at", { ascending: false }).limit(limit);
+  if (error) throw new Error(error.message);
+  return Promise.all(
+    (data ?? []).map(async (send) => ({
+      ...(send as Omit<SendRecord, "waiting" | "unsure">),
+      waiting: send.test ? 0 : await countDeliveries(send.id, ["waiting"]),
+      unsure: send.test ? 0 : await countDeliveries(send.id, ["unsure", "sending"]),
+    })),
+  );
 }
 
-/** Was this subject already sent for real in the last few minutes? (double click, retried request) */
+/** Was this subject already sent for real in the last few minutes? (the same update written twice) */
 export async function sentRecently(subject: string, minutes = 15): Promise<boolean> {
   const db = createSupabaseAdmin();
   const since = new Date(Date.now() - minutes * 60 * 1000).toISOString();
-  const { data } = await db.from("newsletter_sends").select("id").eq("test", false).eq("subject", subject).gte("sent_at", since).limit(1);
+  const { data, error } = await db.from("newsletter_sends").select("id").eq("test", false).eq("subject", subject).gte("sent_at", since).limit(1);
+  // Not knowing is no reason to mail everyone: the send stops and can be tried again.
+  if (error) throw new Error(error.message);
   return Boolean(data?.length);
 }

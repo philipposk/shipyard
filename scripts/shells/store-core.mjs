@@ -6,6 +6,8 @@ import { readFacts, exists, readText } from './facts.mjs';
 import { validateAppId } from './appid.mjs';
 import { pngInfo } from '../../shells/mobile/scripts/png.mjs';
 import { PERMISSIONS, pbxBundleId, plistHasKey } from '../../shells/mobile/scripts/native-edit.mjs';
+import { STORE_DECISIONS, SHELLS_DIR } from './render.mjs';
+import { isOlder, major } from './versions.mjs';
 import { agentName } from '../lib/agent.mjs';
 
 const ok = (id, message) => ({ id, status: 'ok', message });
@@ -29,6 +31,10 @@ export function section(text, heading) {
 const REQUIRED_FIELDS = ['name', 'subtitle', 'short description', 'category', 'age rating suggestion', 'keywords', 'support url', 'privacy policy url', 'terms url'];
 const LIMITS = { name: 30, subtitle: 30, 'short description': 80, keywords: 100 };
 const MISSING_WORDS = /\b(todo|tbd|fill in|lorem ipsum)\b|\[[A-Z ]{2,}\]|<[A-Za-z ]+>/i;
+
+/** Is the line for this decision ticked in STORE.md? */
+const decided = (store, kind) => new RegExp(`^- \\[[xX]\\] ${STORE_DECISIONS[kind].slice(0, 12).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'm').test(store);
+const tickIt = (kind) => `When that is settled, tick this line under "Before you submit" in mobile/STORE.md (add it if it is missing): - [x] ${STORE_DECISIONS[kind]}`;
 
 async function readJson(file) {
   try {
@@ -104,6 +110,7 @@ async function mobileChecks(appDir, facts, ctx) {
   // Privacy manifest
   const manifest = await readText(path.join(mobile, 'resources', 'PrivacyInfo.xcprivacy'));
   if (!manifest.includes('NSPrivacyAccessedAPITypes')) checks.push(fail('privacy-manifest', 'mobile/resources/PrivacyInfo.xcprivacy (the iOS privacy manifest) is missing.', 'Run: node add-shell.mjs <app folder> mobile'));
+  else if (/<key>NSPrivacyCollectedDataTypes<\/key>\s*<array\s*\/>/.test(manifest)) checks.push(fail('privacy-manifest', 'The iOS privacy manifest says the app collects nothing, but it keeps an email address and what people save.', 'Run: node add-shell.mjs <app folder> mobile, then in the mobile folder: npm run apply-native'));
   else if (await exists(path.join(mobile, 'ios'))) {
     const inProject = await exists(path.join(mobile, 'ios', 'App', 'App', 'PrivacyInfo.xcprivacy'));
     const pbx = await readText(path.join(mobile, 'ios', 'App', 'App.xcodeproj', 'project.pbxproj'));
@@ -179,7 +186,10 @@ async function mobileChecks(appDir, facts, ctx) {
     else checks.push(ok('google-return', 'Google sign-in opens the phone browser and comes back to the app.'));
     if (plist && !plist.includes(`<string>${appId}</string>`)) checks.push(fail('ios-scheme', 'Info.plist does not register the sign-in return address.', 'In the mobile folder run: npm run apply-native'));
     if (androidManifest && !androidManifest.includes(`android:scheme="${appId}"`)) checks.push(fail('android-scheme', 'AndroidManifest.xml does not register the sign-in return address.', 'In the mobile folder run: npm run apply-native'));
-    checks.push(warn('sign-in-with-apple', 'The app offers Google sign-in. Apple rule 4.8 asks for an equivalent option such as Sign in with Apple in the iPhone app.', 'Add Sign in with Apple, or leave Google sign-in out of the iPhone app, before you submit.'));
+    const listing = await readText(path.join(mobile, 'STORE.md'));
+    checks.push(decided(listing, 'google')
+      ? ok('sign-in-with-apple', 'STORE.md says the iPhone sign-in follows Apple rule 4.8.')
+      : fail('sign-in-with-apple', 'The app offers Google sign-in. Apple refuses that in an iPhone app without an equivalent option such as Sign in with Apple (rule 4.8).', `Add Sign in with Apple, or leave Google sign-in out of the iPhone app. Only Android? Then this rule does not apply. ${tickIt('google')}`));
     checks.push(info('supabase-redirect', `Supabase must list ${appId}://auth/callback under Authentication, URL Configuration, Redirect URLs (add-shell adds it when it can; check the dashboard if Google sign-in fails in the app).`));
   }
 
@@ -220,6 +230,11 @@ async function mobileChecks(appDir, facts, ctx) {
     }
   }
 
+  const pkg = await readJson(path.join(mobile, 'package.json'));
+  const have = pkg?.dependencies?.['@capacitor/core'];
+  const newest = ctx.versions.capacitor['@capacitor/core'];
+  if (isOlder(have, newest)) checks.push(warn('capacitor-version', `The phone app uses Capacitor ${have}; ${newest} is the version Shipyard was tested with.`, major(have) < major(newest) ? 'Follow the "Updating" page on capacitorjs.com, or delete mobile/ios and mobile/android, raise the versions in mobile/package.json and make the projects again.' : 'Raise the versions in mobile/package.json and run: npm install, then npm run sync'));
+
   // Apple 4.2
   checks.push(warn(
     'apple-4-2',
@@ -228,12 +243,18 @@ async function mobileChecks(appDir, facts, ctx) {
   ));
   checks.push(info('play-testers', 'Google Play: a new personal developer account must run a closed test with at least 12 testers for 14 days before it can publish. Start that early.'));
   if (facts.modules.includes('billing')) {
-    checks.push(warn('apple-iap', 'The app takes payments (billing module). Apple rule 3.1.1 usually requires in-app purchase for digital things used inside an iPhone app.', 'Read the current rule, and in the iPhone app consider hiding prices and the Billing section.'));
+    const hides = cap.appendUserAgent && (await exists(path.join(appDir, 'src', 'lib', 'billing', 'phone-app.ts')));
+    checks.push(hides
+      ? ok('prices-hidden', 'The phone app shows no prices and starts no payment.')
+      : fail('prices-hidden', 'The phone app still shows prices and a payment button. Apple refuses digital plans that are not sold with in-app purchase (rule 3.1.1).', 'Run: node add-shell.mjs <app folder> mobile, and node update-app.mjs <app folder>, then deploy.'));
+    checks.push(decided(store, 'billing')
+      ? ok('apple-iap', 'STORE.md says what was decided about paid plans in the iPhone app.')
+      : fail('apple-iap', 'The app sells paid plans. Apple rule 3.1.1 usually requires in-app purchase for digital things used inside an iPhone app, and rule 3.1.3 limits plans bought elsewhere.', `Read the current rule and decide. ${tickIt('billing')}`));
   }
   return checks;
 }
 
-async function desktopChecks(appDir, facts) {
+async function desktopChecks(appDir, facts, ctx) {
   const checks = [];
   const desktop = path.join(appDir, 'desktop');
   const app = await readJson(path.join(desktop, 'app.json'));
@@ -273,6 +294,10 @@ async function desktopChecks(appDir, facts) {
     const unpinned = ['electron', 'electron-builder'].filter((n) => !/^\d+\.\d+\.\d+$/.test(dev[n] ?? ''));
     if (unpinned.length) checks.push(warn('desktop-pinned', `${unpinned.join(', ')} ${unpinned.length === 1 ? 'is' : 'are'} not pinned to an exact version.`, 'Use an exact version number like 1.2.3 so builds repeat.'));
     else checks.push(ok('desktop-pinned', 'Electron and electron-builder are pinned to exact versions.'));
+    const mac = pkg.build?.mac ?? {};
+    if (!mac.identity && !pkg.build?.electronFuses?.resetAdHocDarwinSignature) checks.push(fail('desktop-mac-signature', 'The Mac app would not open on Apple silicon: the build changes the program and leaves its signature broken.', 'Run: node add-shell.mjs <app folder> desktop'));
+    else checks.push(ok('desktop-mac-signature', 'The Mac app is signed again after it is built, so it opens on Apple silicon.'));
+    if (isOlder(dev.electron, ctx.versions.desktop.electron)) checks.push(warn('desktop-version', `Electron ${dev.electron} is behind (${ctx.versions.desktop.electron}). It holds a whole browser, so old versions miss security fixes.`, 'Run add-shell desktop again, then npm install in the desktop folder, and make a new release.'));
     if (!validateAppId(pkg.build?.appId ?? '').ok) checks.push(fail('desktop-build-id', 'desktop/package.json build.appId is not a valid, personal app id.', 'Run add-shell desktop with --app-id.'));
   }
   if (!(await exists(path.join(desktop, 'offline.html')))) checks.push(warn('desktop-offline', 'desktop/offline.html is missing, so people see a blank window offline.', 'Run: node add-shell.mjs <app folder> desktop'));
@@ -283,7 +308,7 @@ async function desktopChecks(appDir, facts) {
   const wf = await readText(path.join(appDir, '.github', 'workflows', 'desktop-release.yml'));
   if (!/desktop-v\*/.test(wf)) checks.push(fail('desktop-workflow', '.github/workflows/desktop-release.yml is missing, or does not build on desktop-v tags.', 'Run: node add-shell.mjs <app folder> desktop'));
   else checks.push(ok('desktop-workflow', 'The GitHub workflow builds installers when you push a desktop-v tag.'));
-  checks.push(info('desktop-signing', 'The installers are unsigned: people see a warning. Signing needs a paid Apple Developer account (macOS) and a code-signing certificate (Windows).'));
+  checks.push(info('desktop-signing', 'The installers carry no paid certificate: people see a warning. Signing needs a paid Apple Developer account (macOS) and a code-signing certificate (Windows).'));
   return checks;
 }
 
@@ -300,14 +325,14 @@ export async function storeCheck(opts, deps = {}) {
   if (kinds.length === 0) {
     return { ok: true, skipped: true, kinds, checks: [info('no-shells', 'This app has no phone or desktop app yet. Add one with: node add-shell.mjs <app folder> mobile (or desktop).')] };
   }
-  const ctx = { fetch: opts.offline ? null : (deps.fetch ?? fetch) };
+  const ctx = { fetch: opts.offline ? null : (deps.fetch ?? fetch), versions: await readJson(path.join(SHELLS_DIR, 'versions.json')) };
   const checks = [];
   if (!facts.url) checks.push(fail('live-url', 'The app has no live https address yet.', 'Deploy the app first.'));
   if (hasMobile) checks.push(...(await mobileChecks(appDir, facts, ctx)));
-  if (hasDesktop) checks.push(...(await desktopChecks(appDir, facts)));
+  if (hasDesktop) checks.push(...(await desktopChecks(appDir, facts, ctx)));
   const deleteRoute = await exists(path.join(appDir, 'src', 'app', 'api', 'account', 'delete', 'route.ts'));
   checks.push(deleteRoute
     ? ok('account-deletion', 'People can delete their account inside the app (both stores require it).')
-    : fail('account-deletion', 'The web app has no account deletion route (src/app/api/account/delete/route.ts). Apple and Google require in-app account deletion.', `Update the app to the newest template, or ask ${agentName()} to add "Delete my account" to Settings.`));
+    : fail('account-deletion', 'The web app has no account deletion route (src/app/api/account/delete/route.ts). Apple and Google require in-app account deletion.', `Bring the app up to date (node update-app.mjs <app folder>), or ask ${agentName()} to add "Delete my account" to Settings.`));
   return { ok: !checks.some((c) => c.status === 'fail'), skipped: false, kinds, checks };
 }

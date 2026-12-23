@@ -1,12 +1,14 @@
 // Turns a token file into the files of an app. Pure planning first (what each file would look like),
 // then writing. Nothing is written unless every file can be written.
 import { readFile, mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { atomicWrite } from '../provision/common.mjs';
 import { tokenLines, shapeLines, renderThemeTs, manifestColor, resolveHeadingWeight, withDefaults } from './tokens.mjs';
 import { renderFontsTs } from './fonts.mjs';
-import { renderDesignMd } from './design-md.mjs';
-import { withLayout } from './layout-file.mjs';
+import { renderDesignMd, designMdPart, mergeDesignMd } from './design-md.mjs';
+import { readLayout, withLayout } from './layout-file.mjs';
+import { PLUGIN_ROOT } from '../lib/paths.mjs';
 import { skillHint } from '../lib/agent.mjs';
 
 export const FILES = {
@@ -77,6 +79,44 @@ export function diffVars(before, after) {
   return out;
 }
 
+// ---- hand edits ----
+// The design step rewrites these parts. A short fingerprint of what it wrote is kept in .shipyard-app.json, so the next
+// time it can tell its own text from something a person changed.
+
+/** The part of a file the design step owns, or null when the file has none. */
+function ownedPart(rel, text) {
+  if (text === null) return null;
+  const s = text.replace(/\r\n/g, '\n');
+  if (rel === FILES.css) return JSON.stringify(['light', 'dark', 'shape'].map((t) => readMarkerBlock(s, t)));
+  if (rel === FILES.designMd) return designMdPart(s) ?? s;
+  return s;
+}
+const OWNED = [FILES.css, FILES.theme, FILES.fonts, FILES.designMd];
+const print = (part) => createHash('sha256').update(part).digest('hex').slice(0, 16);
+
+/** { "src/lib/fonts.ts": "<fingerprint>", ... } of what was written, for .shipyard-app.json. */
+export function fingerprints(files) {
+  return Object.fromEntries(files.filter((f) => OWNED.includes(f.rel)).map((f) => [f.rel, print(ownedPart(f.rel, f.after))]));
+}
+
+/** The files of a plan a person changed by hand and the plan would overwrite. `written` is the last fingerprints(). */
+async function editedByHand(files, written) {
+  const out = [];
+  for (const f of files) {
+    if (!OWNED.includes(f.rel) || !f.before || ownedPart(f.rel, f.before) === ownedPart(f.rel, f.after)) continue;
+    const now = ownedPart(f.rel, f.before);
+    if (written?.[f.rel]) {
+      if (written[f.rel] !== print(now)) out.push(f.rel);
+      continue;
+    }
+    // Never recorded: a new app still has the template's file (its name may be filled in).
+    const template = await readIfExists(path.join(PLUGIN_ROOT, 'template', ...f.rel.split('/')));
+    const plain = (s) => s.replace(/^# .*$/m, '#');
+    if (template === null || plain(ownedPart(f.rel, template)) !== plain(now)) out.push(f.rel);
+  }
+  return out;
+}
+
 async function readIfExists(file) {
   try {
     return await readFile(file, 'utf8');
@@ -98,10 +138,11 @@ function setManifestColors(text, color) {
 
 /**
  * planFiles(appDir, tokens, { languages, appName, source, date }) ->
- *   { files: [{ rel, abs, before, after, changed, created }], vars: { light: [...], dark: [...] } }
+ *   { files: [{ rel, abs, before, after, changed, created }], vars: { light: [...], dark: [...] },
+ *     edited: [files changed by hand that it would overwrite], menu: { from, to } }
  * Throws DesignFileError when the app lacks the markers or the folders.
  */
-export async function planFiles(appDir, tokens, { languages = ['en'], appName = 'This app', source = 'preset', date = null } = {}) {
+export async function planFiles(appDir, tokens, { languages = ['en'], appName = 'This app', source = 'preset', date = null, written = null } = {}) {
   const abs = (rel) => path.join(appDir, ...rel.split('/'));
   const look = withDefaults(tokens);
   const notes = [];
@@ -127,7 +168,9 @@ export async function planFiles(appDir, tokens, { languages = ['en'], appName = 
     body: look.font.body, heading: look.font.heading, languages, headingWeight: resolveHeadingWeight(look).weight,
   }));
   const constants = await readIfExists(abs(FILES.constants));
+  let menu = null;
   if (constants !== null) {
+    menu = readLayout(constants);
     const next = withLayout(constants, look.layout.nav);
     if (next === null) {
       throw new DesignFileError(`I could not find the line "export const LAYOUT = ..." in ${FILES.constants}, so I cannot set the menu style. Put it back the way the template has it, then try again.`);
@@ -136,7 +179,9 @@ export async function planFiles(appDir, tokens, { languages = ['en'], appName = 
   }
   const manifest = await readIfExists(abs(FILES.manifest));
   if (manifest !== null) files.push({ rel: FILES.manifest, before: manifest, after: setManifestColors(manifest, manifestColor(look)) });
-  await add(FILES.designMd, renderDesignMd(look, { appName, source, date }));
+  const designMd = renderDesignMd(look, { appName, source, date });
+  const oldDesignMd = await readIfExists(abs(FILES.designMd));
+  files.push({ rel: FILES.designMd, before: oldDesignMd, after: mergeDesignMd(oldDesignMd, designMd) ?? designMd });
 
   for (const f of files) {
     f.abs = abs(f.rel);
@@ -148,7 +193,8 @@ export async function planFiles(appDir, tokens, { languages = ['en'], appName = 
     dark: diffVars(readMarkerBlock(css, 'dark'), parseLines(tokenLines(look, 'dark'))),
     shape: shape === 'none' ? [] : diffVars(readMarkerBlock(css, 'shape'), parseLines(shapeLines(look))),
   };
-  return { files, vars, notes };
+  const edited = await editedByHand(files, written);
+  return { files, vars, notes, edited, menu: { from: menu, to: look.layout.nav } };
 }
 
 function parseLines(lines) {

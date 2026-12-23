@@ -90,7 +90,7 @@ test('full profile shows accounts, defaults, company and apps', () => {
   assert.match(html, /en, el/);
   // app card
   assert.match(html, /<h3>Notes<\/h3>/);
-  assert.match(html, /<span class="pill">Live<\/span>/);
+  assert.match(html, /<span class="pill">Online<\/span>/);
   assert.match(html, /<a href="https:\/\/notes\.example\.com\/"[^>]*>https:\/\/notes\.example\.com<\/a>/);
   assert.match(html, /href="https:\/\/github\.com\/janedoe\/notes"/);
   assert.match(html, /<code>abcdefghijklmnop<\/code> · Running/);

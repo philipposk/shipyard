@@ -2,10 +2,10 @@
 // Files a plugin improvement idea as a GitHub issue labelled `idea`, without leaving the work at hand.
 // If gh is missing, not signed in, or GitHub does not answer, the idea is saved to
 // ~/.shipyard/ideas.md instead, so it is never lost. `--send-saved` files those later.
-import { readFile, appendFile, writeFile } from 'node:fs/promises';
+import { readFile, appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runCli, isMain, repoDisplay, git, APP_CONFIG_FILE } from './provision/common.mjs';
+import { runCli, isMain, repoDisplay, git, atomicWrite, APP_CONFIG_FILE } from './provision/common.mjs';
 import { run as realRun } from './lib/run.mjs';
 import { HOME_DIR, ensureHomeDir } from './lib/paths.mjs';
 import { UsageError } from './lib/log.mjs';
@@ -146,6 +146,30 @@ function repoFrom(args) {
   return repo;
 }
 
+/** The newest issues' titles and addresses. An idea saved after a time-out may be there already. Null when GitHub does not say. */
+async function recentIssues(repo, run) {
+  const r = await run('gh', ['issue', 'list', '--repo', repo, '--state', 'all', '--limit', '200', '--json', 'title,body,url'], { timeoutMs: GH_TIMEOUT_MS });
+  if (r.code !== 0) return null;
+  try {
+    const list = JSON.parse(r.stdout);
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Take one filed entry out of the file as it is now: another session may have saved an idea since we read it.
+ * Only a whole entry goes, by position, last first. An entry that no longer reads, and notes, stay.
+ */
+async function removeSaved(file, entry) {
+  const text = await readFile(file, 'utf8');
+  const now = parseSaved(text).filter((e) => e.title === entry.title && e.body === entry.body).at(-1);
+  if (!now) return;
+  const rest = text.slice(0, now.start) + text.slice(now.end);
+  await atomicWrite(file, rest.trim() === '' ? '' : rest, 0o600);
+}
+
 async function sendSaved(repo, run) {
   const file = path.join(HOME_DIR, IDEAS_FILE);
   let text;
@@ -161,22 +185,20 @@ async function sendSaved(repo, run) {
   const entries = parseSaved(text);
   const sent = [];
   let left = 0;
-  const filed = [];
+  const known = entries.length ? await recentIssues(repo, run) : null;
+  const same = (a, b) => String(a).replace(/\r\n/g, '\n').trim() === b.trim();
   for (const entry of entries) {
-    const r = await fileIssue({ repo, title: entry.title, body: entry.body }, run);
+    const there = known?.find((i) => i?.title === entry.title && same(i.body, entry.body));
+    const r = there ? { ok: true, url: there.url } : await fileIssue({ repo, title: entry.title, body: entry.body }, run);
     if (r.ok) {
       sent.push(r.url);
-      filed.push(entry);
-      log.ok(`Filed: ${r.url}`);
+      await removeSaved(file, entry);
+      log.ok(there ? `Already filed: ${r.url}` : `Filed: ${r.url}`);
     } else {
       left++;
       log.warn(`Still saved: ${entry.title} (${r.reason})`);
     }
   }
-  // Take out only what was filed, by position, last first. Anything else (an entry that no longer reads, notes) stays.
-  let rest = text;
-  for (const e of [...filed].reverse()) rest = rest.slice(0, e.start) + rest.slice(e.end);
-  if (sent.length) await writeFile(file, rest.trim() === '' ? '' : rest);
   if (!entries.length) log.ok('No saved ideas to send.');
   return { ok: left === 0, sent, left };
 }

@@ -17,6 +17,9 @@ export function stripeKeyMode(): "test" | "live" | null {
   return null;
 }
 
+/** Is real money moving? Rows made in the other mode do not count (see the billing_modes migration). */
+export const isLiveMode = (): boolean => stripeKeyMode() === "live";
+
 let client: Stripe | null = null;
 
 /** The Stripe client, made on first use (Stripe refuses an empty key, so it can not be made at load time). */

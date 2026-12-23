@@ -15,6 +15,7 @@ import { addImports, insertAtAnchor, addToArray, addNavItem } from './patch.mjs'
 import { skillHint } from '../lib/agent.mjs';
 
 export const MODULES_DIR = path.join(PLUGIN_ROOT, 'modules');
+const TEMPLATE_DIR = path.join(PLUGIN_ROOT, 'template');
 
 const NAME_RE = /^[a-z][a-z0-9-]{1,30}$/;
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -48,7 +49,7 @@ export function validateManifest(m, dirName) {
   for (const key of ['required', 'optional']) {
     if (env[key] !== undefined && (!isStrArray(env[key]) || !env[key].every((n) => ENV_RE.test(n)))) p.push(`env.${key} must be a list of variable names`);
   }
-  for (const key of ['perAppSecrets', 'generatedEnv', 'proxyPublic', 'dependsOn', 'stripeEvents', 'next', 'requiresFiles']) {
+  for (const key of ['perAppSecrets', 'generatedEnv', 'proxyPublic', 'dependsOn', 'stripeEvents', 'next', 'requiresFiles', 'replaces']) {
     if (m[key] !== undefined && !isStrArray(m[key])) p.push(`${key} must be a list of text`);
   }
   if (isStrArray(m.perAppSecrets) && !m.perAppSecrets.every((n) => ENV_RE.test(n))) p.push('perAppSecrets must be variable names');
@@ -152,7 +153,7 @@ async function readIfExists(file) {
 
 const sameBytes = (a, b) => a.length === b.length && a.equals(b);
 
-function appValues(config) {
+export function appValues(config) {
   const name = config.name || config.slug;
   return {
     SLUG: config.slug,
@@ -165,11 +166,17 @@ function appValues(config) {
 }
 
 /** File content for the app: text files get the app's name, address and so on in place of <APP_...>. */
-function renderFile(buf, rel, values) {
+export function renderFile(buf, rel, values) {
   const ext = path.extname(rel).toLowerCase();
   if (BINARY_EXT.has(ext) || buf.subarray(0, 8192).includes(0)) return buf;
   const text = buf.toString('utf8');
   return text.includes('<APP_') ? Buffer.from(fillPlaceholders(text, ext, values), 'utf8') : buf;
+}
+
+/** Is this app file still exactly what the template put there? Then a module may bring its own version of it. */
+async function isStarterFile(rel, existing, values) {
+  const starter = await readIfExists(path.join(TEMPLATE_DIR, ...rel.split('/')));
+  return Boolean(starter) && sameBytes(existing, renderFile(starter, rel, values));
 }
 
 /** One value on one line: { "a": 1, "b": { "c": 2 } }. */
@@ -192,7 +199,9 @@ export function formatIsolation(list) {
 
 /**
  * Work out everything adding `name` to `appDir` would change, without changing anything.
- * opts: { appDir, name, forceFiles: [rel paths] }
+ * opts: { appDir, name, forceFiles: [rel paths], update, envDir }
+ * update: the module is in the app already; its files were brought up to date by scripts/update/core.mjs, so only what is
+ * new around them (database files, tables, public pages, edits, packages, settings) is planned. envDir: where .env.local is.
  * deps: { modulesDir }
  * Returns the plan (see the fields below). plan.blockers is a list of plain sentences; when it is not empty, apply refuses.
  */
@@ -228,7 +237,8 @@ export async function planAddModule(opts, deps = {}) {
     _env: {},
     _config: null,
   };
-  if (plan.alreadyAdded) return plan;
+  const update = Boolean(opts.update);
+  if (plan.alreadyAdded && !update) return plan;
 
   // The app must look like a Shipyard app.
   if (!(await stat(path.join(appDir, 'src')).then((s) => s.isDirectory(), () => false))) {
@@ -237,7 +247,7 @@ export async function planAddModule(opts, deps = {}) {
   }
   for (const rel of m.requiresFiles ?? []) {
     if (!(await readIfExists(path.join(appDir, ...rel.split('/'))))) {
-      plan.blockers.push(`This app is missing ${rel}, which the "${mod.name}" module needs. The app was made with an older Shipyard: bring it up to date first (the upgrade steps in ${skillHint('new-app')}), then add the module.`);
+      plan.blockers.push(`This app is missing ${rel}, which the "${mod.name}" module needs. The app was made with an older Shipyard: bring it up to date first (node update-app.mjs ${appDir}, see ${skillHint('ops')}), then add the module.`);
     }
   }
   for (const dep of m.dependsOn ?? []) {
@@ -247,7 +257,7 @@ export async function planAddModule(opts, deps = {}) {
   const values = appValues(config);
 
   // 1. Files.
-  for (const rel of m.files) {
+  for (const rel of update ? [] : m.files) {
     const source = await readIfExists(path.join(mod.dir, 'files', ...rel.split('/')));
     if (!source) {
       plan.blockers.push(`The module "${mod.name}" is damaged: files/${rel} is missing. Update the Shipyard plugin.`);
@@ -260,7 +270,7 @@ export async function planAddModule(opts, deps = {}) {
       plan._writes.set(rel, wanted);
     } else if (sameBytes(existing, wanted)) {
       plan.files.same.push(rel);
-    } else if (force.has(rel)) {
+    } else if (force.has(rel) || ((m.replaces ?? []).includes(rel) && await isStarterFile(rel, existing, values))) {
       plan.files.overwrite.push(rel);
       plan._writes.set(rel, wanted);
     } else {
@@ -343,7 +353,8 @@ export async function planAddModule(opts, deps = {}) {
   const touched = new Set();
 
   // 4a. nav items
-  if ((m.nav ?? []).length > 0) {
+  // (an update leaves the menu alone: the owner may have taken a page out on purpose)
+  if ((m.nav ?? []).length > 0 && !update) {
     const rel = 'src/lib/nav.ts';
     let text = await load(rel);
     for (const item of m.nav) {
@@ -479,7 +490,7 @@ export async function planAddModule(opts, deps = {}) {
     }
   }
   if ((m.generatedEnv ?? []).length > 0) {
-    const local = await readEnvText(path.join(appDir, '.env.local'));
+    const local = await readEnvText(path.join(opts.envDir ?? appDir, '.env.local'));
     for (const key of m.generatedEnv) {
       if (new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=\\s*\\S`, 'm').test(local)) continue;
       plan.env.generated.push(key);
@@ -492,7 +503,7 @@ export async function planAddModule(opts, deps = {}) {
   const currentEnv = Array.isArray(config.env) ? config.env : [...DEFAULT_APP_ENV];
   const newEnv = [...currentEnv, ...envNames.filter((n) => !currentEnv.includes(n))];
   plan.env.recorded = envNames.filter((n) => !currentEnv.includes(n));
-  plan._config = { ...config, modules: [...configured, mod.name], env: newEnv };
+  plan._config = { ...config, modules: [...new Set([...configured, mod.name])], env: newEnv };
 
   plan.next = [...(m.next ?? [])];
   if (plan.packages.added.length > 0) plan.next.unshift(`Run npm install in the app folder to get ${plan.packages.added.map((x) => x.split(' ')[0]).join(', ')}.`);

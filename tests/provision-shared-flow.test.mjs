@@ -64,7 +64,7 @@ test('dry run: looks, prints the plan, saves the snapshot and changes nothing at
 
   // The plan shows the rewritten SQL and the planned values.
   assert.equal(result.plan.createSchema, true);
-  assert.deepEqual(result.plan.migrations.map((m) => m.file), ['0001_profiles.sql', '0002_items.sql', '0003_email_lookup.sql']);
+  assert.deepEqual(result.plan.migrations.map((m) => m.file), ['0001_profiles.sql', '0002_items.sql', '0003_email_lookup.sql', '0004_limits.sql']);
   assert.deepEqual(result.plan.migrations[0].leftOut, ['auth-trigger']);
   for (const m of result.plan.migrations) assert.ok(!/\bpublic\./.test(m.sql) && m.sql.includes(`${schema}.`));
   assert.equal(result.plan.dbSchemas.after, `${OLD_LIST}, ${schema}`);
@@ -96,13 +96,13 @@ test('a real run makes only the allowed changes and records them', async () => {
   assert.equal(result.shared, true);
   assert.equal(result.schema, schema);
   assert.equal(result.schemaCreated, true);
-  assert.deepEqual(result.migrations.applied, ['0001_profiles.sql', '0002_items.sql', '0003_email_lookup.sql']);
+  assert.deepEqual(result.migrations.applied, ['0001_profiles.sql', '0002_items.sql', '0003_email_lookup.sql', '0004_limits.sql']);
   assert.equal(result.dbSchemas.changed, true);
 
   // 1. The schema, its bookkeeping, the migrations: all inside the schema.
   assert.ok(fake.state.schemas.has(schema));
   assert.deepEqual([...fake.state.apps.get(schema).slugs], [slug]);
-  assert.deepEqual([...fake.state.apps.get(schema).applied], ['0001_profiles.sql', '0002_items.sql', '0003_email_lookup.sql']);
+  assert.deepEqual([...fake.state.apps.get(schema).applied], ['0001_profiles.sql', '0002_items.sql', '0003_email_lookup.sql', '0004_limits.sql']);
   assert.match(fake.state.writes[0], new RegExp(`create schema if not exists "${schema}"`));
   assert.match(fake.state.writes[0], new RegExp(`grant usage on schema "${schema}" to anon, authenticated, service_role`));
   assert.match(fake.state.writes[0], new RegExp(`alter default privileges in schema "${schema}"`));
@@ -195,7 +195,7 @@ test('running it again changes nothing and the app keeps working', async () => {
   assert.equal(again.ok, true);
   assert.equal(again.schemaCreated, false);
   assert.deepEqual(again.migrations.applied, []);
-  assert.equal(again.migrations.skipped.length, 3);
+  assert.equal(again.migrations.skipped.length, 4);
   assert.equal(again.dbSchemas.changed, false);
   assert.equal(JSON.stringify(fake.state.rolconfig), rolAfterFirst);
   assert.ok(!fake.state.writes.some((q) => /alter role/i.test(q) || /_shipyard_migrations \(name\)/.test(q)));
@@ -297,25 +297,25 @@ test('a schema this app owns continues where it left off', async () => {
   fake.state.apps.get(schema).applied.add('0001_profiles.sql');
   const result = await run({ appDir: dir }, fake);
   assert.equal(result.schemaCreated, false);
-  assert.deepEqual(result.migrations.applied, ['0002_items.sql', '0003_email_lookup.sql']);
+  assert.deepEqual(result.migrations.applied, ['0002_items.sql', '0003_email_lookup.sql', '0004_limits.sql']);
   assert.deepEqual(result.migrations.skipped, ['0001_profiles.sql']);
 });
 
 test('a migration that adds a trigger on auth.users stops everything before Supabase is asked anything', async () => {
   const { dir } = await makeApp();
-  await writeFile(path.join(dir, 'supabase', 'migrations', '0004_bad.sql'),
+  await writeFile(path.join(dir, 'supabase', 'migrations', '0005_bad.sql'),
     '-- adds a welcome email\ncreate trigger welcome after insert on auth.users\n  for each row execute function public.welcome();\n');
   const fake = makeSharedProject();
   await assert.rejects(
     () => run({ appDir: dir }, fake),
-    (e) => e.data.reason === 'unsafe-migration' && /0004_bad\.sql, line 2/.test(e.message) && /create trigger welcome after insert on auth\.users/.test(e.message) && /Nothing was changed/.test(e.message),
+    (e) => e.data.reason === 'unsafe-migration' && /0005_bad\.sql, line 2/.test(e.message) && /create trigger welcome after insert on auth\.users/.test(e.message) && /Nothing was changed/.test(e.message),
   );
   assert.ok(noApiCalls(fake));
 });
 
 test('a migration that leaves the public name in a quoted form is refused', async () => {
   const { dir } = await makeApp();
-  await writeFile(path.join(dir, 'supabase', 'migrations', '0004_sneaky.sql'), 'set search_path = public;\ncreate table public.notes (id int);\n');
+  await writeFile(path.join(dir, 'supabase', 'migrations', '0005_sneaky.sql'), 'set search_path = public;\ncreate table public.notes (id int);\n');
   const fake = makeSharedProject();
   await assert.rejects(() => run({ appDir: dir }, fake), /search path/);
   assert.ok(noApiCalls(fake));

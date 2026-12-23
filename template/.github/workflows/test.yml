@@ -1,4 +1,4 @@
-# What this does: on every pull request, GitHub runs the checks below on a clean computer:
+# What this does: on every pull request, and again on main after a merge, GitHub runs the checks below on a clean computer:
 # types, code style, the look (no hard-coded colours, gradients or placeholder text), tests, a full build, and a scan for leaked keys.
 # A green tick on the pull request means they all passed. Only merge a pull request when it is green.
 # (GitHub cannot block a merge on a free private repository, so this rule is yours to keep.)
@@ -6,6 +6,8 @@ name: Tests
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -40,6 +42,11 @@ jobs:
       - name: Lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint
+      # Known security holes in the packages the live app uses. A notice only: a new hole somewhere else must not block
+      # an unrelated change. Dependabot (Shipyard's ops step) opens the pull request that fixes it.
+      - name: Known holes in packages
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm audit --omit=dev --audit-level=high || echo "::warning::A package this app uses has a known security hole. Run npm audit fix."
       # Looks for the signs of a generic, machine-made look in src/. Needs no install.
       - name: Design check
         if: ${{ !cancelled() }}

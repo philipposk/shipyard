@@ -10,7 +10,7 @@ const tables = [
   { table: "profiles", column: "id" },
 ];
 
-function fakeAdmin() {
+function fakeAdmin({ profile = { data: { is_admin: false } }, admins = { count: 2 } } = {}) {
   const calls = [];
   return {
     calls,
@@ -18,7 +18,7 @@ function fakeAdmin() {
     from(table) {
       return {
         select: (_columns, options) => ({
-          eq: () => (options?.head ? Promise.resolve({ count: 2 }) : { maybeSingle: async () => ({ data: { is_admin: false } }) }),
+          eq: () => (options?.head ? Promise.resolve(admins) : { maybeSingle: async () => profile }),
         }),
         delete: () => ({ eq: async (column, value) => { calls.push(["delete", table, column, value]); return { error: null }; } }),
       };
@@ -39,4 +39,22 @@ test("an app with its own project (schema is public): the sign-in user is delete
   const admin = fakeAdmin();
   assert.deepEqual(await run(admin, "public"), { ok: true, keptLogin: false });
   assert.deepEqual(admin.calls, [["deleteUser", user.id]]);
+});
+
+test("when the admin check cannot be done, nothing is deleted", async () => {
+  for (const broken of [{ profile: { data: null, error: { message: "timeout" } } }, { profile: { data: { is_admin: true } }, admins: { count: null, error: { message: "timeout" } } }]) {
+    const admin = fakeAdmin(broken);
+    const r = await run(admin, "public");
+    assert.deepEqual([r.ok, r.status], [false, 503]);
+    assert.deepEqual(admin.calls, []);
+  }
+  const last = await run(fakeAdmin({ profile: { data: { is_admin: true } }, admins: { count: 1 } }), "public");
+  assert.equal(last.status, 409);
+});
+
+test("files that cannot be deleted stop the deletion", async () => {
+  const admin = fakeAdmin();
+  const r = await deleteAccountCore({ admin, user, schema: "public", hooks: [], tables, logError: () => {}, deleteFiles: async () => { throw new Error("no"); } });
+  assert.equal(r.status, 502);
+  assert.deepEqual(admin.calls, []);
 });

@@ -57,7 +57,7 @@ test("boot script: default, saved pack and mode, auto, junk", () => {
 test("mock page escapes and shows both modes with the pick sentence", () => {
   const html = mockPage({ app: "A<b>", directions: [{ name: "Quiet", tokens: { light, dark } }] });
   assert.ok(html.includes("A&lt;b&gt;"));
-  assert.ok(html.includes("Shipyard: use direction A for A&lt;b&gt;"));
+  assert.ok(html.includes("Shipyard: build idea A for A&lt;b&gt;"));
   assert.equal((html.match(/class="mock"/g) || []).length, 2);
 });
 
@@ -110,4 +110,19 @@ test("the app template test passes on the template registry and fails on a singl
   const f = join(app, "src/lib/theme-packs.ts");
   writeFileSync(f, readFileSync(f, "utf8").replace(/\n\s*dark: \{[^}]*\},/, ""));
   assert.equal(spawnSync("node", ["--test", join(app, "tests/theme-packs.test.mjs")], { env: childEnv }).status, 1);
+});
+
+test("the CSS for packs sets the variables an app made by Shipyard really uses", async () => {
+  const { CSS_VARS } = await import("../scripts/design/packs.mjs");
+  const css = readFileSync(new URL("../template/src/app/globals.css", import.meta.url), "utf8");
+  for (const [token, names] of Object.entries(CSS_VARS)) assert.ok(new RegExp(`^\\s*${names[0]}:`, "m").test(css), `${token}: ${names[0]} is not in globals.css`);
+});
+
+test("checkPacks reads grey text on cards and refuses extra values that are more than a value", () => {
+  const good = { bg: "#ffffff", surface: "#ffffff", text: "#111111", muted: "#555555", border: "#cccccc", accent: "#114488", onAccent: "#ffffff" };
+  const pack = (light) => [{ id: "one", label: "One", preview: "/a.png", tokens: { light, dark: good } }];
+  assert.deepEqual(checkPacks(pack(good)), []);
+  assert.match(checkPacks(pack({ ...good, surface: "#777777" })).join(), /muted on surface/);
+  assert.match(checkPacks(pack({ ...good, extra: { "--shadow": "none}body{display:none" } })).join(), /plain CSS value/);
+  assert.deepEqual(checkPacks(pack({ ...good, extra: { "--shadow": "0 1px 2px rgba(0,0,0,.1)" } })), []);
 });

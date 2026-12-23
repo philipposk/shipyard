@@ -11,6 +11,10 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    # Wait a week before taking a new version: broken or poisoned releases are usually found and pulled within days.
+    # Security updates do not wait.
+    cooldown:
+      default-days: 7
     groups:
       minor-and-patch:
         update-types:
@@ -23,6 +27,8 @@ updates:
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 14
     groups:
       actions:
         patterns:

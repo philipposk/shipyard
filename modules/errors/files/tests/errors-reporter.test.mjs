@@ -250,3 +250,14 @@ test("an email key is cleaned like everything else, and a held-back email gives 
   await reporter.reportError(report({ emailKey: "client", fingerprint: "other" }));
   assert.equal(sent.length, 1, "no recipients earlier, so the slot was not used up");
 });
+
+test("an uncaught server error is logged with its real words, the route's pattern and Next's error code", async () => {
+  const { serverReport } = await import("../src/lib/errors/core.mjs");
+  const error = Object.assign(new Error("relation notes missing"), { digest: "1576411107" });
+  const report = serverReport(error, { routePath: "/notes/[id]", routeType: "render", method: "GET" });
+  assert.equal(report.area, "server");
+  assert.match(report.message, /relation notes missing/);
+  assert.match(report.message, /Where: GET \/notes\/\[id\] \(render\)\nError code: 1576411107$/);
+  assert.equal(report.fingerprint, serverReport(new Error("relation notes missing"), { routePath: "/notes/[id]", routeType: "render", method: "GET" }).fingerprint);
+  assert.doesNotThrow(() => serverReport(undefined, { routePath: "", routeType: "route", method: "POST" }));
+});

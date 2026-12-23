@@ -2,6 +2,8 @@
 // people use it for real: legal pages, own domain, real emails, payments set up in Stripe, deletion, store apps.
 // Every item ends as ok / warn / fail / skip with a plain next step. Nothing here crashes on a missing service: a
 // service that is not set up is a failure with the command that fixes it.
+import { countUnproven } from './unproven-accounts.mjs';
+import * as supabaseApi from '../lib/supabase-api.mjs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import * as realVercel from '../lib/vercel.mjs';
@@ -14,8 +16,9 @@ import { CHECK_NAMES } from '../verify/index.mjs';
 import { tally, labelFor } from '../verify/format.mjs';
 import { createStripe } from './stripe-api.mjs';
 import { createResend } from './resend-api.mjs';
+import { canSend } from './email-core.mjs';
 import { parseLegalFile } from './legal-core.mjs';
-import { detectServices } from './legal-run.mjs';
+import { detectServices, unknownKeys } from './legal-run.mjs';
 import { readPlans } from './plans-parse.mjs';
 import { loadServices, appUrlOf, isTestAddress, scrub } from './common.mjs';
 import { loadStripeEvents } from './stripe-core.mjs';
@@ -129,6 +132,8 @@ export async function launchCheck(opts, deps = {}) {
     const section = (legal.privacy ?? []).find((s) => s.id === 'who-processes-your-data');
     const listed = new Set((section?.table?.rows ?? []).map((r) => String(r[0]).toLowerCase()));
     const missing = detected.map((d) => d.service).filter((s) => !listed.has(s.name.toLowerCase()));
+    const unknown = await unknownKeys({ catalogue, config, appDir });
+    if (unknown.length > 0) return R('fail', `The app uses ${unknown.join(', ')}, and the privacy policy does not say which company is behind ${unknown.length === 1 ? 'it' : 'them'}.`, 'Run legal-generate.mjs again with --service (or --not-a-service when no other company is behind the key).');
     return missing.length > 0
       ? R('fail', `The privacy policy does not mention: ${missing.map((s) => s.name).join(', ')}.`, 'Run legal-generate.mjs again.')
       : R('ok', `All ${detected.length} services are listed.`);
@@ -196,9 +201,17 @@ export async function launchCheck(opts, deps = {}) {
       : R('warn', `${www} still opens as a second copy of the site${r.status ? ` (it answered ${r.status})` : ''}.`, wwwRedirectSteps(www, host));
   });
   await add('signup-mode', 'Sign-ups need a confirmed email', async () => {
-    return config.launch?.signupMode === 'verified'
-      ? R('ok', 'New accounts must confirm their email.')
-      : R(need, 'Anyone can sign up with any email address without confirming it.', 'Run launch-email.mjs with --switch-to-verified, then deploy.');
+    if (config.launch?.signupMode !== 'verified') return R(need, 'Anyone can sign up with any email address without confirming it.', 'Run launch-email.mjs with --switch-to-verified, then deploy.');
+    const token = secrets.get('SUPABASE_ACCESS_TOKEN');
+    if (!token || !config.supabaseRef || config.shared) return R('ok', 'New accounts must confirm their email.');
+    try {
+      const auth = { token, fetch: deps.supabase?.fetch ?? deps.fetch, sleep: deps.sleep };
+      const left = await countUnproven((sql) => supabaseApi.runSql(auth, config.supabaseRef, sql));
+      if (left > 0) return R('fail', `${left} account${left === 1 ? '' : 's'} from before the switch never proved the email address, and the password still works.`, 'Run launch-email.mjs with --switch-to-verified once more. It asks those people to choose a new password; their data stays.');
+      return R('ok', 'New accounts must confirm their email, and no unproven account is left.');
+    } catch {
+      return R('warn', 'New accounts must confirm their email. The accounts from before the switch could not be checked.', 'Check your internet connection and run this again.');
+    }
   });
   await add('email-domain', 'Real emails work (sending domain verified)', async () => {
     const sending = config.launch?.email?.sendingDomain;
@@ -211,7 +224,9 @@ export async function launchCheck(opts, deps = {}) {
       const resend = deps.resend ?? createResend({ key, fetch: deps.fetch, sleep: deps.sleep });
       const d = await resend.findDomain(sending);
       if (!d) return R('fail', `Resend no longer has ${sending}.`, 'Run launch-email.mjs again.');
-      return d.status === 'verified' ? R('ok', `${sending} is verified at Resend.`) : R('fail', `Resend says ${sending} is "${d.status}".`, 'Check the DNS records, then run launch-email.mjs --check.');
+      const full = d.status === 'verified' || !resend.getDomain ? d : await resend.getDomain(d.id);
+      if (full.status === 'temporary_failure') return R('warn', `Resend cannot see the DNS records of ${sending} any more. Email stops if they are not back within 72 hours.`, 'Check the DNS records at your registrar, then run launch-email.mjs --check.');
+      return canSend(full) ? R('ok', `${sending} is verified at Resend.`) : R('fail', `Resend says ${sending} is "${d.status}".`, 'Check the DNS records, then run launch-email.mjs --check.');
     } catch {
       return R('warn', `${sending} was verified earlier, but Resend could not be asked now.`, 'Check your internet connection and run this again.');
     }
@@ -287,7 +302,7 @@ export async function launchCheck(opts, deps = {}) {
   await add('account-deletion', 'People can delete their own account', async () => {
     return (await exists(path.join(appDir, 'src', 'app', 'api', 'account', 'delete', 'route.ts')))
       ? R('ok', 'Account deletion is in the app.')
-      : R('fail', 'The app has no account deletion (src/app/api/account/delete/route.ts).', 'Update the app to the newest template.');
+      : R('fail', 'The app has no account deletion (src/app/api/account/delete/route.ts).', 'Bring the app up to date: node update-app.mjs <app folder>');
   });
   if ((await exists(path.join(appDir, 'mobile'))) || (await exists(path.join(appDir, 'desktop')))) {
     await add('store-apps', 'The phone and desktop apps pass the store check', async () => {

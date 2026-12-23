@@ -23,20 +23,20 @@ export function UnsubscribeForm({ token, brandName }: { token: string; brandName
   if (state === "done") {
     return (
       <div className="space-y-3" role="status">
-        <p className="m-0">You are unsubscribed. {brandName} will not send you update emails any more. Your account is not affected.</p>
-        <p className="m-0 muted">
+        <p>You are unsubscribed. {brandName} will not send you update emails any more. Your account is not affected.</p>
+        <p className="muted">
           Changed your mind? Switch updates back on in <Link href="/settings" className="link">Settings</Link>.
         </p>
       </div>
     );
   }
   if (state === "invalid") {
-    return <p className="m-0 form-error" role="alert">This link did not work. Sign in and switch updates off in Settings instead.</p>;
+    return <p className="form-error" role="alert">This link did not work. Sign in and switch updates off in Settings instead.</p>;
   }
 
   return (
     <div className="space-y-3">
-      <p className="m-0 muted">You will not get any more update emails from {brandName}.</p>
+      <p className="muted">You will not get any more update emails from {brandName}.</p>
       <button type="button" className="btn btn-primary" onClick={() => void unsubscribe()} disabled={state === "busy"}>
         {state === "busy" ? "One moment…" : "Unsubscribe"}
       </button>

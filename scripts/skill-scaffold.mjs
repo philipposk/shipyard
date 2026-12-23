@@ -6,7 +6,7 @@
 //   node scripts/skill-scaffold.mjs check <dir> [--json]
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain } from './provision/common.mjs';
 
 export const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const HELP = `Usage:
@@ -91,7 +91,7 @@ export function plan({ name, description, plugin = false, author = 'you', repo =
   const files = [
     [p('SKILL.md'), skill],
     [p('references/details.md'), `# Details for ${name}\n\nLonger instructions, examples and lessons go here so SKILL.md stays short. One line per lesson; mark with a star the ones a test checks.\n`],
-    [plugin ? 'tests/skill.test.mjs' : p('tests/skill.test.mjs'), `// Checks the skill files keep the shape every agent needs. Run: node --test tests/*.test.mjs\nimport { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { readFileSync } from 'node:fs';\nimport path from 'node:path';\nimport { fileURLToPath } from 'node:url';\n\nconst ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');\nconst skill = readFileSync(path.join(ROOT, ${JSON.stringify(plugin ? `skills/${name}/SKILL.md` : 'SKILL.md')}), 'utf8');\n\ntest('front matter has a kebab-case name and a description with triggers', () => {\n  const fm = /^---\\n([\\s\\S]*?)\\n---/.exec(skill)?.[1] ?? '';\n  assert.match(fm, /^name: ${name}$/m);\n  assert.match(fm, /^description: .*Use (for|when)/m);\n});\n\ntest('no placeholders or em dashes left', () => {\n  assert.doesNotMatch(skill, /\\bTODO\\b|\\{\\{[A-Z_]+\\}\\}|\\u2014/);\n});\n`],
+    [plugin ? 'tests/skill.test.mjs' : p('tests/skill.test.mjs'), `// Checks the skill files keep the shape every agent needs. Run: node --test tests/*.test.mjs\nimport { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { readFileSync } from 'node:fs';\nimport path from 'node:path';\nimport { fileURLToPath } from 'node:url';\n\nconst ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');\nconst skill = readFileSync(path.join(ROOT, ${JSON.stringify(plugin ? `skills/${name}/SKILL.md` : 'SKILL.md')}), 'utf8');\n\ntest('front matter has a kebab-case name and a description with triggers', () => {\n  const fm = /^---\\r?\\n([\\s\\S]*?)\\r?\\n---/.exec(skill)?.[1] ?? '';\n  assert.match(fm, /^name: ${name}\\r?$/m);\n  assert.match(fm, /^description: .*Use (for|when)/m);\n});\n\ntest('no placeholders or em dashes left', () => {\n  assert.doesNotMatch(skill, /\\bTODO\\b|\\{\\{[A-Z_]+\\}\\}|\\u2014/);\n});\n`],
   ];
   if (plugin) {
     const manifest = { name, version: '0.1.0', description, author: { name: author }, ...(repo ? { repository: repo } : {}), license: 'MIT', keywords: [] };
@@ -173,4 +173,4 @@ function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+if (isMain(import.meta.url)) process.exitCode = main();

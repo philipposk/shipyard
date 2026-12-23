@@ -16,7 +16,7 @@ test("every POST route under /api/auth has a rate limit", () => {
   for (const f of routes) {
     const text = readFileSync(f, "utf8");
     if (!/export async function POST/.test(text)) continue;
-    assert.match(text, /createLimiter\(|recentHits\(/, `${path.relative(DIR, f)} has no rate limit`);
+    assert.match(text, /sharedLimiter\(/, `${path.relative(DIR, f)} has no rate limit`);
   }
 });
 
@@ -25,7 +25,7 @@ test("sign-up checks the request comes from this site, before creating anything"
   const origin = text.indexOf("isSameOrigin(");
   assert.ok(origin > 0, "no isSameOrigin check");
   assert.ok(origin < text.indexOf("serverSignup(email"), "the check must come before the account is made");
-  const limit = text.indexOf(".check(ip");
+  const limit = text.indexOf(".take(callerIp(");
   assert.ok(limit >= 0, "no per-IP limit");
   assert.ok(limit < text.indexOf("serverSignup(email"), "the limit must come before the account is made");
 });

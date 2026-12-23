@@ -7,7 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { main, inspectScript, explainVoiceFailure } from '../scripts/video-voice.mjs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { run as realRun } from '../scripts/lib/run.mjs';
+import { setQuiet } from '../scripts/lib/log.mjs';
 import { tempDir, removeDir, makeFakeApp, put, fakeRun } from './video-helpers.mjs';
+
+// Lines printed from inside the test process can land in the middle of the test runner's own messages and break them.
+setQuiet(true);
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'video-voice.mjs');
 const OPENAI = 'sk-test-FAKE-openai-0123456789abcdef';

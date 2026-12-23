@@ -86,7 +86,7 @@ html,body{margin:0;padding:0;background:${bg}}
 body{width:1200px;height:630px;box-sizing:border-box;padding:0 96px;display:flex;flex-direction:column;justify-content:center;font-family:${family};color:${fg};overflow:hidden}
 .icon{width:104px;height:104px;margin-bottom:44px;border-radius:24px;display:block}
 .bar{width:112px;height:12px;border-radius:6px;background:${ac};margin-bottom:44px}
-h1{margin:0;font-size:${ogTitleSize(name)}px;line-height:1.05;font-weight:${w};letter-spacing:-0.02em;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+h1{margin:0;font-size:${ogTitleSize(name)}px;line-height:1.2;font-weight:${w};letter-spacing:-0.02em;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 p{margin:28px 0 0;max-width:900px;font-size:40px;line-height:1.3;color:${mu};display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 </style></head><body>${imageDataUrl ? `<img class="icon" src="${esc(imageDataUrl)}" alt="">` : ''}<div class="bar"></div><h1>${esc(name)}</h1>${tag ? `<p>${esc(tag)}</p>` : ''}</body></html>`;
 }

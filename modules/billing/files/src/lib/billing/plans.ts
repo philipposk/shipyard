@@ -8,7 +8,7 @@ export type { Plan };
  * because Shipyard's Stripe setup reads exactly this block to create your products and prices.
  *
  *   id          short name used in the database, never change it once people have paid
- *   priceCents  price in cents (900 = 9.00). 0 means the free plan: there must be exactly one
+ *   priceCents  price in the smallest coin (900 = 9.00 euro; in yen, which has no cents, 900 = 900 yen). 0 means the free plan: there must be exactly one
  *   currency    3-letter code, the same for every plan
  *   interval    "month" or "year"
  *   lookupKey   the name Stripe finds the price by. Keep it unique; changing the price later keeps the key

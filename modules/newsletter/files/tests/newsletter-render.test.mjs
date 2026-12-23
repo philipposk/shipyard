@@ -52,3 +52,18 @@ test("control characters are removed", () => {
   const html = markdownToHtml("a\u0000b\u0007c");
   assert.doesNotMatch(html, /[\u0000-\u0008]/);
 });
+
+test("numbers in the text stay, with and without links", () => {
+  const html = markdownToHtml("We added 3 new recipes and fixed 12 bugs.\n\nPay 9 euros, the 0 or 1 offers are [here](https://e.co/a) and [there](https://e.co/b) for 2 days.");
+  const plain = html.replace(/<[^>]+>/g, "");
+  assert.ok(plain.includes("We added 3 new recipes and fixed 12 bugs."));
+  assert.ok(plain.includes("Pay 9 euros, the 0 or 1 offers are here and there for 2 days."), plain);
+  assert.equal((html.match(/<a /g) ?? []).length, 2);
+  assert.ok(!markdownToHtml("a \u00010\u0001 [x](https://e.co)").includes("\u0001"));
+});
+
+test("the footer names the sender's postal address when there is one", () => {
+  const base = { subject: "Hi", bodyMd: "x", unsubscribeUrl: "https://e.co/u", brandName: "Tea" };
+  const mail = renderNewsletterEmail({ ...base, postalAddress: "Tea & Co, 1 Main Street" });
+  assert.ok(mail.html.includes("Tea &amp; Co, 1 Main Street") && mail.text.includes("Tea & Co, 1 Main Street"));
+});

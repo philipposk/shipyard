@@ -27,8 +27,10 @@ const event = (type, object, over = {}) => ({ id: `evt_${Math.random().toString(
 /** A fake Stripe: constructEvent returns the event whose raw body it is given, unless the signature is "bad". */
 function fakeStripe({ subs = {}, failRetrieve = null } = {}) {
   const retrieved = [];
+  const cancelled = [];
   return {
     retrieved,
+    cancelled,
     webhooks: {
       constructEvent(payload, header, secret) {
         if (header === "bad" || secret !== SECRET) throw new Error("No signatures found matching the expected signature");
@@ -36,6 +38,12 @@ function fakeStripe({ subs = {}, failRetrieve = null } = {}) {
       },
     },
     subscriptions: {
+      async list() {
+        return { data: Object.values(subs) };
+      },
+      async cancel(id) {
+        cancelled.push(id);
+      },
       async retrieve(id) {
         retrieved.push(id);
         if (failRetrieve) throw failRetrieve;
@@ -338,4 +346,31 @@ test("logs never contain emails, ids of people or keys", async () => {
   const { logs } = await send(event("customer.subscription.updated", sub()), { stripe });
   const all = logs.join("\n");
   assert.doesNotMatch(all, /sam@example\.com|sk_test_|11111111/);
+});
+
+test("two paid subscriptions: when one ends, the other one that is still charged is the plan", async () => {
+  const other = sub({ id: "sub_2" });
+  const ended = sub({ id: "sub_1", status: "canceled" });
+  const store = fakeStore();
+  await send(event("customer.subscription.created", sub()), { store, stripe: fakeStripe({ subs: { sub_1: sub() } }) });
+  await send(event("customer.subscription.deleted", ended, { created: 1700005000 }), { store, stripe: fakeStripe({ subs: { sub_1: ended, sub_2: other } }) });
+  assert.equal(store.state.subs.get(USER).subscriptionId, "sub_2");
+  assert.equal(store.state.subs.get(USER).status, "active");
+});
+
+test("a real subscription for an account that is gone is cancelled; a test one or an untagged one is left alone", async () => {
+  const ghost = (over) => sub({ metadata: { user_id: "00000000-0000-4000-8000-000000000000", shipyard_app: SLUG, plan_id: "pro" }, ...over });
+  const live = await send(event("customer.subscription.created", ghost(), { livemode: true }), { stripe: fakeStripe({ subs: { sub_1: ghost() } }) });
+  assert.equal(live.result.body.outcome, "cancelled_no_user");
+  assert.deepEqual(live.stripe.cancelled, ["sub_1"]);
+  const testMode = await send(event("customer.subscription.created", ghost(), { livemode: false }), { stripe: fakeStripe({ subs: { sub_1: ghost() } }) });
+  assert.equal(testMode.result.body.outcome, "no_user");
+  const untagged = ghost({ metadata: { user_id: "00000000-0000-4000-8000-000000000000" } });
+  const u = await send(event("customer.subscription.created", untagged, { livemode: true }), { stripe: fakeStripe({ subs: { sub_1: untagged } }) });
+  assert.deepEqual(u.stripe.cancelled, []);
+});
+
+test("after a price change the plan is still read from the price itself, not from the plan first bought", () => {
+  const switched = sub({ metadata: { plan_id: "pro", shipyard_app: SLUG }, items: { data: [{ price: { lookup_key: null, metadata: { shipyard_plan: "team" } } }] } });
+  assert.equal(planIdOf(switched, PLANS), "team");
 });

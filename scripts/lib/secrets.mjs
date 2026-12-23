@@ -14,7 +14,7 @@ const hasPrefix = (...prefixes) => (v) => prefixes.some((p) => v.startsWith(p)) 
 export const KNOWN_SECRETS = [
   {
     name: 'SUPABASE_ACCESS_TOKEN', required: true, step: 'supabase',
-    hint: 'Required. Supabase: dashboard > Account > Access Tokens > Generate new token (starts with sbp_).',
+    hint: 'Required. supabase.com/dashboard/account/tokens > Create legacy token (starts with sbp_).',
     check: hasPrefix('sbp_'),
   },
   {
@@ -90,17 +90,17 @@ export const KNOWN_SECRETS = [
   },
   {
     name: 'STRIPE_SECRET_KEY', required: false, step: 'stripe',
-    hint: 'Optional (payments). Stripe dashboard in Test mode > Developers > API keys > Secret key (starts with sk_test_). Test keys only: real-money keys go in STRIPE_LIVE_SECRET_KEY.',
+    hint: 'Optional (payments). Stripe dashboard > account name > Sandboxes > open one > API keys > Secret key (starts with sk_test_). Test keys only: real-money keys go in STRIPE_LIVE_SECRET_KEY.',
     check: hasPrefix('sk_test_', 'rk_test_'),
   },
   {
     name: 'STRIPE_PUBLISHABLE_KEY', required: false, step: 'stripe',
-    hint: 'Optional (payments). Stripe dashboard in Test mode > Developers > API keys > Publishable key (starts with pk_test_).',
+    hint: 'Optional (payments). Stripe dashboard > account name > Sandboxes > open one > API keys > Publishable key (starts with pk_test_).',
     check: hasPrefix('pk_test_'),
   },
   {
     name: 'STRIPE_LIVE_SECRET_KEY', required: false, step: 'stripe',
-    hint: 'Only when you take real payments. Stripe dashboard with Test mode OFF > Developers > API keys > Secret key (starts with sk_live_). Only the go-live step uses it.',
+    hint: 'Only when you take real payments. Stripe dashboard, live mode (no sandbox open) > API keys > Create secret key (starts with sk_live_ or rk_live_, shown only once). Only the go-live step uses it.',
     check: hasPrefix('sk_live_', 'rk_live_'),
   },
   {

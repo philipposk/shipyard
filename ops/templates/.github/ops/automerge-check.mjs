@@ -58,6 +58,10 @@ export const RISKY_PATHS = [
   "next.config.ts",
   "next.config.js",
   "next.config.mjs",
+  ".npmrc",
+  "postcss.config.mjs",
+  "src/instrumentation.ts",
+  "src/instrumentation-client.ts",
   "vercel.json",
   "eslint.config.mjs",
   "tsconfig.json",
@@ -182,6 +186,8 @@ export function lockfileProblems(base, head) {
     if (entry.resolved && !entry.link && !String(entry.resolved).startsWith("https://registry.npmjs.org/")) {
       problems.push(`${safe(name)} now comes from somewhere other than the npm registry`);
     }
+    // An install script runs on the build machine before any test. A new one is looked at by a person first.
+    if (entry.hasInstallScript && !old?.hasInstallScript) problems.push(`${safe(name)} is ${old ? "now a package that runs" : "a new package and runs"} its own script when it is installed`);
     if (old && old.version !== entry.version) {
       const kind = bumpKind(old.version, entry.version);
       if (kind === "major") problems.push(`${safe(name)} jumps to a new major version`);

@@ -8,6 +8,7 @@ import { ProvisionError, readAppConfig, writeAppConfig } from '../provision/comm
 import { deriveAppId, validateAppId } from './appid.mjs';
 import { readFacts, exists, readText, needLiveUrl, brightness } from './facts.mjs';
 import { SHELLS_DIR, renderOffline, renderStoreMd, renderMobileReadme, renderDesktopReadme } from './render.mjs';
+import { isOlder } from './versions.mjs';
 import { patchEslint, patchTsconfig, patchPackageDeps, patchLayout, patchGoogleButton } from './app-patches.mjs';
 import { addRedirects } from './supabase.mjs';
 
@@ -40,7 +41,23 @@ function mergeCapacitor(existingText, desired) {
   next.server = { ...(next.server ?? {}), url: desired.server.url, cleartext: false, errorPath: desired.server.errorPath };
   const allow = new Set([...(next.server.allowNavigation ?? []), ...desired.server.allowNavigation]);
   next.server.allowNavigation = [...allow];
+  next.appendUserAgent = desired.appendUserAgent;
   return json(next);
+}
+
+/** The app's own desktop/package.json keeps everything, but older ones get what a Mac needs to open the app at all, and newer tools. */
+function mergeDesktopPackage(existingText, desired) {
+  let cur;
+  try {
+    cur = JSON.parse(existingText);
+  } catch {
+    return null;
+  }
+  const mac = cur.build?.mac;
+  if (mac && mac.identity === undefined) Object.assign(mac, { identity: desired.build.mac.identity, hardenedRuntime: desired.build.mac.hardenedRuntime });
+  const dev = (cur.devDependencies ??= {});
+  for (const [name, version] of Object.entries(desired.devDependencies)) if (isOlder(dev[name], version)) dev[name] = version;
+  return json(cur);
 }
 
 function mergeAppJson(existingText, desired) {
@@ -52,6 +69,13 @@ function mergeAppJson(existingText, desired) {
   }
   return json({ ...desired, permissions: Array.isArray(cur.permissions) ? cur.permissions : desired.permissions });
 }
+
+/** Older apps say they collect nothing, which is not true. A list the student already filled in is kept. */
+const EMPTY_DATA_TYPES = /\t*<key>NSPrivacyCollectedDataTypes<\/key>\s*<array\s*\/>/;
+const mergePrivacyWith = (desired) => (text) => {
+  const list = /\t*(?:<!--[^>]*-->\s*)?<key>NSPrivacyCollectedDataTypes<\/key>\s*<array>[\s\S]*?\n\t<\/array>/.exec(desired)[0];
+  return text.replace(EMPTY_DATA_TYPES, () => list);
+};
 
 async function mobileFiles(facts, ctx) {
   const { appId, versions, google } = ctx;
@@ -77,6 +101,7 @@ async function mobileFiles(facts, ctx) {
   pkg.dependencies = Object.fromEntries(['@capacitor/android', '@capacitor/app', '@capacitor/browser', '@capacitor/core', '@capacitor/ios', '@capacitor/splash-screen', '@capacitor/status-bar'].map((n) => [n, cap[n]]));
   pkg.devDependencies = { '@capacitor/cli': cap['@capacitor/cli'] };
   const native = JSON.parse(await readShellText('mobile', 'native-config.json'));
+  const privacy = await readShellText('mobile', 'resources', 'PrivacyInfo.xcprivacy');
   native.authReturn = Boolean(google);
 
   const files = [
@@ -92,7 +117,7 @@ async function mobileFiles(facts, ctx) {
       }
     } },
     { rel: 'mobile/www/index.html', content: await renderOffline(facts, facts.url), replace: true },
-    { rel: 'mobile/resources/PrivacyInfo.xcprivacy', content: await readShellText('mobile', 'resources', 'PrivacyInfo.xcprivacy') },
+    { rel: 'mobile/resources/PrivacyInfo.xcprivacy', content: privacy, merge: mergePrivacyWith(privacy) },
     { rel: 'mobile/STORE.md', content: renderStoreMd(facts, { appId, google }) },
     { rel: 'mobile/README.md', content: renderMobileReadme(facts, { appId, google, versions }) },
   ];
@@ -102,7 +127,7 @@ async function mobileFiles(facts, ctx) {
   if (google) {
     const appFile = (name) => readShellText('mobile', 'app-files', ...name.split('/'));
     for (const rel of ['src/lib/native-auth.ts', 'src/components/NativeAuthReturn.tsx']) {
-      files.push({ rel, content: (await appFile(rel)).replaceAll('__APP_ID__', appId) });
+      files.push({ rel, content: (await appFile(rel)).replaceAll('__APP_ID__', appId), replace: rel.endsWith('NativeAuthReturn.tsx') });
     }
   }
   return files;
@@ -131,7 +156,7 @@ async function desktopFiles(facts, ctx) {
     { rel: 'desktop/main.js', content: await readShellText('desktop', 'main.js'), replace: true },
     { rel: 'desktop/preload.js', content: await readShellText('desktop', 'preload.js'), replace: true },
     { rel: 'desktop/app.json', content: json(appJson), merge: (t) => mergeAppJson(t, appJson) },
-    { rel: 'desktop/package.json', content: json(pkg) },
+    { rel: 'desktop/package.json', content: json(pkg), merge: (t) => mergeDesktopPackage(t, pkg) },
     { rel: 'desktop/offline.html', content: await renderOffline(facts, facts.url), replace: true },
     { rel: 'desktop/.gitignore', content: await readShellText('desktop', 'gitignore.txt') },
     { rel: 'desktop/README.md', content: renderDesktopReadme(facts, { appId, versions }) },

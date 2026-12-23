@@ -46,15 +46,21 @@ export function cleanField(value) {
     .trim();
 }
 
+/** How many decimals Stripe counts for a currency: 2 for euro, 0 for yen. ISK, UGX, HUF and TWD are counted in hundredths there. */
+export function currencyDigits(currency) {
+  const code = String(currency || 'EUR').toUpperCase();
+  if (['ISK', 'UGX', 'HUF', 'TWD'].includes(code)) return 2;
+  try {
+    return new Intl.NumberFormat('en', { style: 'currency', currency: code }).resolvedOptions().maximumFractionDigits;
+  } catch {
+    return 2;
+  }
+}
+
 /** "Pro" "EUR 9.00 per month" from cents. Zero-decimal currencies (JPY) are handled by Intl. */
 export function formatPrice(priceCents, currency, interval) {
   const code = String(currency || 'EUR').toUpperCase();
-  let digits = 2;
-  try {
-    digits = new Intl.NumberFormat('en', { style: 'currency', currency: code }).resolvedOptions().maximumFractionDigits;
-  } catch {
-    digits = 2;
-  }
+  const digits = currencyDigits(code);
   const amount = (priceCents / 10 ** digits).toFixed(digits);
   return `${code} ${amount} per ${interval === 'year' ? 'year' : 'month'}`;
 }
@@ -85,6 +91,7 @@ const namesOf = (services, pred) => services.filter(pred).map((s) => s.name);
 /**
  * @param {object} i
  * i.appName, i.appDescription, i.controller {name,address,email,vatId}, i.country {code,name}, i.services (catalogue entries),
+ * i.shared (true when the app shares its database project, and so its logins, with the owner's other apps),
  * i.modules (array of names), i.plans (array from plans.ts or null), i.supabaseRegion {code}, i.minAge, i.today (YYYY-MM-DD)
  */
 export function buildLegalContent(i) {
@@ -99,6 +106,9 @@ export function buildLegalContent(i) {
   const ai = anyFlag(services, 'ai');
   const analytics = anyFlag(services, 'analytics');
   const errors = anyFlag(services, 'errors');
+  const errorLog = modules.has('errors');
+  const search = anyFlag(services, 'search');
+  const searchNames = namesOf(services, (s) => s.flags?.search);
   const google = has(services, 'google');
   const upstash = has(services, 'upstash');
   const resend = has(services, 'resend');
@@ -115,6 +125,7 @@ export function buildLegalContent(i) {
   const phone = cleanField(i.controller.phone);
   if (phone && phone.toLowerCase() !== 'none') controller.phone = phone;
   const vat = cleanField(i.controller.vatId);
+  const registration = cleanField(i.controller.registrationNumber);
   const paid = (i.plans ?? []).filter((p) => p.priceCents > 0);
   const freePlan = (i.plans ?? []).find((p) => p.priceCents === 0);
   const place = withArticle(country.name);
@@ -130,6 +141,7 @@ export function buildLegalContent(i) {
     title: 'Who we are',
     paragraphs: [
       `${app} is run by ${controller.name}, ${controller.address}, ${controller.country}. We decide why and how your personal data is used. The law calls this being the "controller" of your data.`,
+      ...(registration ? [`Company registration number: ${registration}.`] : []),
       ...(vat ? [`VAT number: ${vat}.`] : []),
       `You can reach us at ${controller.email}${controller.phone ? ` or by phone on ${controller.phone}` : ''}. Write to the email address for any question about your data.`,
     ],
@@ -151,6 +163,8 @@ export function buildLegalContent(i) {
   if (ai) collect.push(`If you use an AI feature: the text, files or questions you send to it, and the answer. They are sent to ${list(aiNames)} to produce the answer. Please do not send details about other people or sensitive information such as health data.`);
   if (analytics) collect.push(`How you use the app: the pages you view and the actions you take, with a random ID stored in your browser, and your device and browser type. ${list(analyticsNames)} collects this for us.`);
   if (errors) collect.push('When something goes wrong: the error details, the page and your browser type, so we can fix it.');
+  if (search) collect.push(`If you use web search in the app: the words you search for. They are sent to ${list(searchNames)} to get the results.`);
+  if (errorLog) collect.push('When something goes wrong: the error message, the page it happened on, your browser type and, if you are signed in, which account it was. We keep this in our own database, so we can fix it.');
   if (upstash) collect.push('A short-lived count of requests from your IP address or account, used to slow down abuse.');
   collect.push('You need to give your email address and a password to have an account, because we cannot run the account without them. Everything else is optional.');
   collect.push('We do not collect more than the app needs to work.');
@@ -164,9 +178,10 @@ export function buildLegalContent(i) {
   if (google) why.push(['Let you sign in with Google', 'Contract: you chose to sign in this way']);
   if (billing) why.push(['Take payments, give refunds and keep invoices', 'Contract, and legal duty to keep accounting records']);
   if (ai) why.push(['Send what you enter in an AI feature to get the answer', 'Contract: you asked the feature to do it']);
+  if (search) why.push(['Send your search words to get the results', 'Contract: you asked for the search']);
   if (newsletter) why.push(['Send you email updates', 'Consent. You can take it back at any time']);
   if (analytics) why.push(['Measure how the app is used', 'Consent. You can take it back at any time']);
-  if (errors) why.push(['Collect error reports', 'Legitimate interest: fixing faults quickly']);
+  if (errors || errorLog) why.push(['Collect error reports', 'Legitimate interest: fixing faults quickly']);
   const whyParagraphs = [
     'The law asks us to have a reason for each use of your data. These are ours.',
     'We do not sell your data and we do not use it for advertising.',
@@ -225,7 +240,9 @@ export function buildLegalContent(i) {
   }
 
   const keep = [
-    'Your account and what you saved: until you delete your account. You can do this yourself at any time in Settings. It removes your account and your content from our database.',
+    i.shared
+      ? `What you saved in ${app}: until you delete your account. You can do this yourself at any time in Settings. It removes your profile and your content in ${app} from our database. Your login (your email address and scrambled password) also works in our other apps, so it stays. To have the login removed too, write to ${controller.email}.`
+      : 'Your account and what you saved: until you delete your account. You can do this yourself at any time in Settings. It removes your account and your content from our database.',
     'Backup copies: our database provider may keep backups for a short time. Deleted data disappears from them when they expire.',
     'Technical logs at our hosting provider: for a short time, and at most 90 days.',
   ];
@@ -236,6 +253,7 @@ export function buildLegalContent(i) {
   if (ai) keep.push(`${list(aiNames)} may keep what you send to an AI feature for a limited time to check for abuse. Their privacy policies, linked below, say for how long.`);
   if (resend) keep.push('Resend, which sends our emails, keeps a log of the emails it sent for a limited time.');
   if (newsletter) keep.push('Email updates: we keep your consent record, and your unsubscribe if you leave the list, while your account exists. We stop emailing you as soon as you unsubscribe.');
+  if (errorLog) keep.push('Error records: 90 days. If you delete your account before that, they are no longer linked to you.');
   if (analytics || errors) keep.push('Usage data and error reports: they are kept by the services named above for a limited time, which we keep as short as is useful.');
   privacy.push({ id: 'how-long-we-keep-it', title: 'How long we keep your data', paragraphs: keep });
 
@@ -250,7 +268,7 @@ export function buildLegalContent(i) {
     title: 'Your rights',
     paragraphs: [
       'You can ask us to show you the data we have about you, to correct it, to delete it, to limit how we use it, and to give you a copy you can take elsewhere.',
-      'You can delete your account yourself at any time in Settings. For anything else, write to us at the address at the top of this page. We reply within one month.',
+      `You can delete your account yourself at any time in Settings.${i.shared ? ' Your login stays, because our other apps use it too. Write to us to have it removed.' : ''} For anything else, write to us at the address at the top of this page. We reply within one month.`,
       ...(newsletter || analytics ? ['Where we use your data because you agreed, you can take your agreement back at any time. This does not change what we did before.'] : []),
       'You can also object to uses that are based on our legitimate interest.',
       authorityLine,
@@ -326,7 +344,7 @@ export function buildLegalContent(i) {
     paragraphs: [
       `You must be at least ${minAge} to use the app.`,
       'Use a real email address that you can read, and keep your password to yourself. You are responsible for what happens under your account. Tell us at once if you think someone else got in.',
-      'You can delete your account at any time in Settings.',
+      `You can delete your account at any time in Settings.${i.shared ? ' Your login also works in our other apps, so it stays until you ask us to remove it.' : ''}`,
     ],
   });
 
@@ -383,6 +401,20 @@ export function buildLegalContent(i) {
         'When you subscribe, you tick a box at checkout to say that you agree to these terms and that you ask us to start the service straight away.',
         `To withdraw, press "Withdraw from contract" in Settings, under Billing, within the 14 days. You can also write to ${controller.email}${controller.phone ? ` or call ${controller.phone}` : ''}. We refund what you paid, minus a share for the days you already used the service. We pay the refund back the same way you paid, within 14 days of hearing from you.`,
         'If you live elsewhere, the law where you live may give you similar rights, and those stay yours.',
+      ],
+    });
+    terms.push({
+      id: 'withdrawal-form',
+      title: 'Withdrawal form',
+      paragraphs: [
+        'You do not have to use this form. If you want to, copy it, fill it in and send it back to us, only if you wish to withdraw from the contract.',
+        `To: ${controller.name}, ${controller.address}, ${controller.country}, ${controller.email}`,
+        `I hereby give notice that I withdraw from my contract for the provision of the following service: ${app}, paid plan.`,
+        'Ordered on:',
+        'Name:',
+        'Address:',
+        'Signature (only if you send this form on paper):',
+        'Date:',
       ],
     });
     if (freePlan) {
@@ -465,8 +497,10 @@ export function lintLegalContent(content) {
   const sections = [...content.privacy.map((s) => ['privacy', s]), ...content.terms.map((s) => ['terms', s])];
   for (const [where, s] of sections) {
     const text = [s.title, ...s.paragraphs, ...(s.table ? [...s.table.headers, ...s.table.rows.flat()] : [])].join('\n');
+    // An address like api.example.com is not a developer word people read.
+    const words = text.replace(/https:\/\/\S+/g, '');
     for (const [re, what] of BAD_TEXT) {
-      if (re.test(text)) problems.push(`${where} / ${s.title}: contains ${what}`);
+      if (re.test(what === 'a developer word' ? words : text)) problems.push(`${where} / ${s.title}: contains ${what}`);
     }
   }
   const fields = Object.values(content.controller).join('\n');

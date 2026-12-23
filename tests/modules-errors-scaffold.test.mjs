@@ -45,6 +45,8 @@ test("errors alone: files, database file, public routes, admin menu, Health page
   const appDir = await makeApp("shop-errors", "sidebar");
   const dry = await core.planAddModule({ appDir, name: "errors" }, { modulesDir: MODULES });
   assert.equal(dry.files.create.length, 18);
+  // The two simple crash pages every app starts with make way for the ones that also report the problem.
+  assert.deepEqual(dry.files.overwrite, ["src/app/error.tsx", "src/app/global-error.tsx"]);
   await add(appDir, "errors");
   const read = readIn(appDir);
 
@@ -52,7 +54,7 @@ test("errors alone: files, database file, public routes, admin menu, Health page
   const env = JSON.parse(await read(".shipyard-app.json")).env;
   assert.ok(env.includes("CRON_SECRET") && env.includes("ERROR_ALERT_HOURS"));
   const migrations = (await readdir(path.join(appDir, "supabase", "migrations"))).sort();
-  assert.equal(migrations.at(-1), "0004_error_log.sql");
+  assert.equal(migrations.at(-1), "0005_error_log.sql");
   assert.match(await read("supabase/isolation.json"), /"table": "error_log", "ownerColumn": "user_id"/);
 
   const proxy = await read("src/proxy.ts");
@@ -64,6 +66,8 @@ test("errors alone: files, database file, public routes, admin menu, Health page
   assert.ok(!(await read(".env.example")).match(/CRON_SECRET=\S/), "the example file holds no value");
   assert.match(await read(".env.example"), /^CRON_SECRET=$/m);
   assert.ok(!(await readFile(path.join(appDir, ".env.local"), "utf8").catch(() => "")).includes("CRON_SECRET"), "the module does not invent a cron secret: ops setup does");
+
+  assert.match(await read("src/app/error.tsx"), /components\/errors\/ErrorScreen/);
 
   // Adding twice does nothing.
   const again = await core.planAddModule({ appDir, name: "errors" }, { modulesDir: MODULES });
@@ -102,7 +106,7 @@ test("errors together with billing and newsletter, in both orders", async () => 
     const read = readIn(appDir);
     assert.deepEqual(JSON.parse(await read(".shipyard-app.json")).modules, order);
     const migrations = (await readdir(path.join(appDir, "supabase", "migrations"))).sort();
-    assert.deepEqual(migrations.slice(-3), order.map((n, i) => `${String(4 + i).padStart(4, "0")}_${n === "errors" ? "error_log" : n}.sql`));
+    assert.deepEqual(migrations.slice(-5), order.flatMap((n) => ({ errors: ["error_log"], billing: ["billing", "billing_modes"], newsletter: ["newsletter", "newsletter_deliveries"] })[n]).map((n, i) => `${String(5 + i).padStart(4, "0")}_${n}.sql`));
     const checks = await read("src/lib/health/checks.ts");
     for (const name of ["errorsHealthChecks", "billingHealthChecks", "newsletterHealthChecks"]) assert.ok(checks.includes(`...${name}`), name);
     const iso = JSON.parse(await read("supabase/isolation.json")).map((e) => e.table);

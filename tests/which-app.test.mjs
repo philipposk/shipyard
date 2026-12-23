@@ -36,6 +36,10 @@ test('a valid marker is a Shipyard app', async () => {
     const r = run([dir, '--json']);
     assert.equal(r.status, 0);
     assert.equal(JSON.parse(r.stdout).kind, 'shipyard');
+    assert.equal(JSON.parse(r.stdout).behind, undefined);
+    writeFileSync(path.join(dir, '.shipyard-app.json'), JSON.stringify({ slug: 'umami-table', pluginVersion: '0.5.0' }));
+    assert.equal(JSON.parse(run([dir, '--json']).stdout).behind.from, '0.5.0');
+    assert.match(run([dir]).stdout, /update-app\.mjs/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -43,7 +43,7 @@ export function CookieBanner() {
       aria-label="Cookie notice"
     >
       <div className="card card-pad flex items-center gap-3">
-        <p className="text-sm muted flex-1 m-0">
+        <p className="text-sm muted flex-1">
           Only cookies needed to keep you signed in. No ad tracking.{" "}
           <Link href="/privacy" className="link">
             Privacy

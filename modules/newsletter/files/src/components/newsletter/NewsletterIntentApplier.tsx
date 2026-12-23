@@ -16,11 +16,12 @@ export function NewsletterIntentApplier() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ subscribed: true, source: "signup", expectEmail: pending.email }),
     })
-      .then((res) => {
-        // Not signed in yet or a server hiccup: keep the tick and try again on a later page.
-        if (res.status === 401 || res.status >= 500) return;
-        // Saved, or the tick was for another account: either way it is settled.
-        clearPendingOptIn();
+      .then(async (res) => {
+        // Settled only when it was saved, or when the server says this tick can never count (another account, or an
+        // address that was not confirmed). Everything else (not signed in yet, a profile to finish first, a server
+        // fault) keeps the tick for a later page.
+        const settled = res.ok || (await res.json().catch(() => ({})).then((d) => Boolean(d.mismatch || d.needsVerified)));
+        if (settled) clearPendingOptIn();
       })
       .catch(() => {
         // offline: keep it for next time

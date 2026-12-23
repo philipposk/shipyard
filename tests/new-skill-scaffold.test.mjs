@@ -16,7 +16,7 @@ const tmp = () => mkdtempSync(path.join(os.tmpdir(), 'skill-scaffold-'));
 test('the new-skill skill passes its own check and names every reference it ships', () => {
   const skill = readFileSync(path.join(ROOT, 'skills', 'new-skill', 'SKILL.md'), 'utf8');
   assert.deepEqual(checkSkill(skill, 'new-skill'), []);
-  assert.match(skill, /\/shipyard:new-skill/);
+  assert.match(skill, /^name: new-skill$/m);
   for (const ref of ['interview', 'pushback', 'build-or-extend', 'anatomy', 'in-shipyard', 'publish']) {
     assert.ok(skill.includes(`references/${ref}.md`), `SKILL.md does not point to ${ref}.md`);
     assert.ok(existsSync(path.join(ROOT, 'skills', 'new-skill', 'references', `${ref}.md`)), `${ref}.md is missing`);

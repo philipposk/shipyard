@@ -71,14 +71,20 @@
 <body>
 <main role="status">
   {{ICON}}
-  <h1>You're offline</h1>
-  <p>Check your connection and try again.</p>
+  <h1 id="title">You're offline</h1>
+  <p id="text">Check your connection and try again.</p>
   <button type="button" id="retry">Try again</button>
-  <small>{{NAME}} needs the internet to load.</small>
+  <small id="note">{{NAME}} needs the internet to load.</small>
 </main>
 <script>
   (function () {
     var target = {{URL_JSON}};
+    // Android also shows this page when the website answers with an error, so do not blame the connection then.
+    if (navigator.onLine) {
+      document.getElementById('title').textContent = 'This page did not open';
+      document.getElementById('text').textContent = 'Something went wrong on the way. Try again in a moment.';
+      document.getElementById('note').textContent = '';
+    }
     function retry() { window.location.href = target; }
     document.getElementById('retry').addEventListener('click', retry);
     window.addEventListener('online', retry);

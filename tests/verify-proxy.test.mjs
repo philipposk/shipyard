@@ -147,7 +147,7 @@ test('works for apps without a src folder', async (t) => {
   await writeFile(path.join(dir, 'lib/supabase/auth-fetch.mjs'), 'export const AUTH_TIMEOUT_MESSAGE = "x";\nexport function authTimeoutFetch() {}\nexport function authRequestFetch() {}\nexport function gateFetch() {}\nif (url.includes("/storage/v1/")) {}\n');
   await writeFile(path.join(dir, 'lib/supabase/client.ts'), 'authTimeoutFetch();\n');
   await writeFile(path.join(dir, 'lib/supabase/server.ts'), 'authRequestFetch();\n');
-  await writeFile(path.join(dir, 'app/api/health/route.ts'), 'head: true;\nAbortSignal.timeout(5000);\nstatus: 503;\n');
+  await writeFile(path.join(dir, 'app/api/health/route.ts'), '.limit(1);\nAbortSignal.timeout(5000);\nstatus: 503;\n');
   const r = await run(dir);
   assert.equal(r.ok, true, JSON.stringify(r));
 });

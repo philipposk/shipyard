@@ -282,6 +282,19 @@ test('CRON_SECRET: Vercel failure stops before GitHub, reports a problem, and a 
   assert.equal(again.cronSecret.status, 'set');
 });
 
+test('CRON_SECRET: when Vercel cannot be asked, a password that may be in use is not replaced', { skip: !haveGit }, async () => {
+  const app = await makeApp();
+  const f = makeFakes({ gitRun: realRun, repo: 'test-user/tea-shop' });
+  await setup(app, f, { only: ['health'] });
+  const adds = f.vercelCalls.filter((c) => c.fn === 'envAdd').length;
+  const down = { ...f.vercel, envLs: async () => ({ ok: false, envs: [], error: 'Vercel did not answer.' }) };
+  const r = await S.opsSetup({ appDir: app.dir, only: ['health'] }, { run: f.run, vercel: down });
+  assert.equal(r.cronSecret.status, 'unknown');
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(), /nothing was changed/);
+  assert.equal(f.vercelCalls.filter((c) => c.fn === 'envAdd').length, adds);
+});
+
 test('CRON_SECRET: GitHub refusing it after Vercel took it is a problem, and the next run replaces it on both sides', { skip: !haveGit }, async () => {
   const app = await makeApp();
   const f = makeFakes({ gitRun: realRun, overrides: { 'secret set': { code: 1, stdout: '', stderr: 'HTTP 403: Resource not accessible' } } });

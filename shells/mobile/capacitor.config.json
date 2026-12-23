@@ -2,6 +2,7 @@
   "appId": "io.example.placeholder",
   "appName": "App",
   "webDir": "www",
+  "appendUserAgent": "ShipyardPhoneApp",
   "server": {
     "url": "https://app.example.invalid",
     "cleartext": false,

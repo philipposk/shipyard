@@ -17,13 +17,21 @@ export function ProfileForm({ initialName, initialBio, finished }: ProfileFormPr
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    // Only what the person changed: a field that was not touched can never be overwritten by an old copy.
+    const changes: { display_name?: string; bio?: string } = {};
+    if (displayName !== initialName || !finished) changes.display_name = displayName;
+    if (bio !== initialBio) changes.bio = bio;
+    if (Object.keys(changes).length === 0) {
+      window.location.replace("/");
+      return;
+    }
     setSaving(true);
     setError("");
     try {
       const res = await fetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ display_name: displayName, bio }),
+        body: JSON.stringify(changes),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

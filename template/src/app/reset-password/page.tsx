@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { AUTH_TIMEOUT_MESSAGE, isAuthTimeout } from "@/lib/supabase/auth-fetch.mjs";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
 import { PasswordInput } from "@/components/PasswordInput";
@@ -13,6 +14,7 @@ import { MIN_PASSWORD_LENGTH, passwordProblem } from "@/lib/validate.mjs";
  * person in. The password changes only through that session; no session, no form.
  */
 export default function ResetPasswordPage() {
+  const isNew = useSearchParams().get("new") === "1";
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState<string | null>(null);
   const [password, setPassword] = useState("");
@@ -68,7 +70,7 @@ export default function ResetPasswordPage() {
   if (checking) {
     return (
       <main id="main-content" className="flex flex-col items-center justify-center min-h-[100dvh] px-6">
-        <p className="text-sm muted">Checking your reset link…</p>
+        <p className="text-sm muted">Checking your link…</p>
       </main>
     );
   }
@@ -79,18 +81,19 @@ export default function ResetPasswordPage() {
 
       {!email ? (
         <>
-          <p className="text-sm text-center mb-6 muted">{error || "This reset link is invalid or has expired. Each link works once."}</p>
+          <p className="text-sm text-center mb-6 muted">{error || "This link is invalid or has expired. Each link works once."}</p>
           <Link href="/sign-in?mode=forgot" className="btn btn-primary w-full">Request a new link</Link>
         </>
       ) : done ? (
         <>
-          <p className="text-sm text-center mb-6 muted">Password updated.</p>
+          <p className="text-sm text-center mb-6 muted">{isNew ? "Your account is ready." : "Password updated."}</p>
           <Link href="/" className="btn btn-primary w-full">Continue</Link>
         </>
       ) : (
         <>
           <p className="text-sm text-center mb-6 muted">
-            Set a new password for <strong>{email}</strong>
+            {isNew ? "Your email is confirmed. Choose a password for " : "Set a new password for "}
+            <strong>{email}</strong>
           </p>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -103,7 +106,7 @@ export default function ResetPasswordPage() {
             </div>
             {error && <p className="form-error" role="alert">{error}</p>}
             <button type="submit" className="btn btn-primary w-full" disabled={loading}>
-              {loading ? "Please wait…" : "Save new password"}
+              {loading ? "Please wait…" : isNew ? "Save password" : "Save new password"}
             </button>
           </form>
         </>

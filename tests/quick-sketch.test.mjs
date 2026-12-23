@@ -565,3 +565,12 @@ test('warns when the sketch folder is not ignored by git, and only then', async 
     rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('a sketch whose blocks fall below the frame or whose words run over is warned about', async () => {
+  const { blockWarnings } = await import('../scripts/lib/sketch-blocks.mjs');
+  assert.match(blockWarnings(['title Notes', 'list 8', 'cards 2', 'input Write', 'nav A|B|C']).join(' '), /too tall for the phone frame/);
+  assert.match(blockWarnings(['button Save this very long sentence as a new note']).join(' '), /too long for its place/);
+  assert.match(blockWarnings(['chips Everything|Favourites|Archived']).join(' '), /past the edge/);
+  assert.deepEqual(blockWarnings(['title Notes', '*input Write a note | Add', 'list 4', 'nav Home|Notes|Me']), []);
+  assert.deepEqual(blockWarnings(['list 8', 'sheet New note | Save']), [], 'a sheet covers the screen, so what is behind it may run on');
+});

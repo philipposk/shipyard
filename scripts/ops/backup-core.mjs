@@ -128,7 +128,7 @@ const rowsOf = (result) => {
 };
 
 /**
- * opts: { appDir, pageSize, allTables, includeAuth }
+ * opts: { appDir, pageSize, allTables, includeAuth (default true) }
  * deps: { api, getSecret, profile, fetch, sleep, homeDir, now, modulesDir, run, userHome }
  */
 export async function exportBackup(opts, deps = {}) {
@@ -137,6 +137,7 @@ export async function exportBackup(opts, deps = {}) {
   const getSecret = deps.getSecret ?? realGetSecret;
   const profileApi = deps.profile ?? realProfile;
   const homeDir = deps.homeDir ?? HOME_DIR;
+  const includeAuth = opts.includeAuth !== false;
   const pageSize = Math.max(MIN_PAGE, Math.min(5000, Number(opts.pageSize) || DEFAULT_PAGE));
 
   const config = await readAppConfig(appDir);
@@ -172,7 +173,7 @@ export async function exportBackup(opts, deps = {}) {
   for (const n of missing) log.warn(`The table "${n}" is not in your database (yet), so it is not in the backup.`);
   for (const n of wanted.rejected) log.warn(`Skipped "${String(n).slice(0, 40)}": table names must be lowercase letters, numbers and underscores.`);
   if (notIncluded.length > 0) log.warn(`Not in the backup (not in your privacy list): ${notIncluded.join(', ')}. Add --all-tables to include them.`);
-  if (exportNames.length === 0 && !opts.includeAuth) throw new ProvisionError('There are no tables to back up yet.');
+  if (exportNames.length === 0) throw new ProvisionError('There are no tables to back up yet.');
 
   let migrations = [];
   try {
@@ -182,12 +183,24 @@ export async function exportBackup(opts, deps = {}) {
     // the app was set up some other way: the manifest just has no schema version
   }
 
+  // Files people uploaded live in Supabase Storage, not in the tables. No copy of the tables holds them.
+  let storage = [];
+  try {
+    const s = await sql('select b.id as bucket, count(o.id)::int as files from storage.buckets b left join storage.objects o on o.bucket_id = b.id group by b.id order by b.id');
+    storage = (Array.isArray(s) ? s : []).filter((r) => typeof r?.bucket === 'string').map((r) => ({ bucket: r.bucket, files: Number(r.files) || 0 })).filter((r) => r.files > 0);
+  } catch {
+    // no Storage in this project
+  }
+  if (storage.length > 0) {
+    log.warn(`Uploaded files are NOT in this backup: ${storage.map((s) => `${s.files} in "${s.bucket}"`).join(', ')}${isShared ? ' (all apps of this shared project)' : ''}. Copy them with the Supabase program: supabase storage cp -r ss:///<bucket> <folder outside the app> --experimental`);
+  }
+
   const dir = await makeBackupDir(homeDir, slug, stamp);
   const written = [];
   try {
-    log.step(2, 3, `Copying ${exportNames.length} table${exportNames.length === 1 ? '' : 's'}${opts.includeAuth ? ' and the sign-in list' : ''}`);
+    log.step(2, 3, `Copying ${exportNames.length} table${exportNames.length === 1 ? '' : 's'}${includeAuth ? ' and the sign-in list' : ''}`);
     const jobs = exportNames.map((name) => ({ name, file: `${name}.json`, from: `${where}.${q(name)}`, pk: null, schema }));
-    if (opts.includeAuth) {
+    if (includeAuth) {
       jobs.push({
         name: 'auth_users', file: 'auth_users.json', schema: 'auth',
         // In a shared project the login list holds every app's people: only those who have a profile in this app's schema are saved.
@@ -214,7 +227,8 @@ export async function exportBackup(opts, deps = {}) {
       schemaVersion: migrations,
       notIncluded,
       missingTables: missing,
-      includesSignInList: Boolean(opts.includeAuth),
+      includesSignInList: includeAuth,
+      storage,
       note: 'Rows are copied table by table, not as one single instant, so a busy app can differ a little between tables. Passwords are never included.',
     };
     await atomicWrite(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 0o600);
@@ -232,18 +246,20 @@ export async function exportBackup(opts, deps = {}) {
   }
   const total = written.reduce((n, t) => n + t.rows, 0);
   return {
-    ok: true, app: slug, folder: dir, tables: written, rows: total, notIncluded, missingTables: missing, includesSignInList: Boolean(opts.includeAuth),
+    ok: true, app: slug, folder: dir, tables: written, rows: total, notIncluded, missingTables: missing, includesSignInList: includeAuth, storage,
     schemaVersion: migrations, backupAt,
-    restore: restoreSteps(dir, Boolean(opts.includeAuth)),
+    restore: restoreSteps(dir, includeAuth, storage),
   };
 }
 
-export function restoreSteps(dir, includesAuth) {
+export function restoreSteps(dir, includesAuth, storage = []) {
   return [
-    `To restore: make sure the tables exist (run provision-supabase.mjs on the app), then ask ${agentName()}: "restore my backup of this app from this folder". ${agentNameStart()} does not open the files (they hold your users\' personal data and stay out of the chat). It writes a small script on your computer that reads them and loads them table by table, the tables other tables point to first (for example profiles before items), without printing any row.`,
+    `To restore: make sure the tables exist (run provision-supabase.mjs on the app), then ask ${agentName()}: "restore my backup of this app from this folder". ${agentNameStart()} runs backup-restore.mjs, which makes the sign-in accounts again and loads the tables in the right order. It does not open the files itself (they hold your users\' personal data and stay out of the chat) and prints only numbers, never a row.`,
     includesAuth
       ? 'The sign-in list (auth_users.json) has ids, emails, sign-up dates and whether the email was confirmed, but no passwords, phone numbers or names: people reset their password after a restore.'
-      : 'People\'s sign-in accounts (emails and passwords) are not in this copy. Supabase Pro has automatic daily backups that include everything; the free plan does not. Add --include-auth to also save the sign-in list (ids, emails and sign-up dates; no passwords).',
+      : 'This is NOT a full backup: people\'s sign-in accounts were left out (--no-auth), and without them the rows cannot be loaded into a new project. Run it again without --no-auth for a copy you can restore.',
+    'Supabase Pro has automatic daily backups of the database; the free plan does not. Neither covers uploaded files.',
+    ...(storage.length > 0 ? ['Uploaded files are not in this copy. Copy them separately, or they are gone if the project is.'] : []),
     `Keep this folder private: ${dir}. It holds your users' personal data. Delete old backups you no longer need, and never put them on GitHub or in a chat.`,
   ];
 }
@@ -272,7 +288,7 @@ async function copyTable({ sql, dir, job, pageSize }) {
     let size = pageSize;
     let halvings = 0;
     while (expected > 0 && offset < expected) {
-      const query = `select coalesce(json_agg(t), '[]'::json) as rows from (select ${columns} from ${job.from}${order ? ` order by ${order}` : ''} limit ${size} offset ${offset}) t`;
+      const query = `select coalesce(json_agg(row_to_json(t)::text), '[]'::json) as rows from (select ${columns} from ${job.from}${order ? ` order by ${order}` : ''} limit ${size} offset ${offset}) t`;
       let page;
       try {
         page = rowsOf(await sql(query)).rows;
@@ -288,7 +304,10 @@ async function copyTable({ sql, dir, job, pageSize }) {
       if (typeof page === 'string') page = JSON.parse(page);
       if (!Array.isArray(page) || page.length === 0) break;
       for (const row of page) {
-        await handle.write(`${first ? '\n' : ',\n'}${JSON.stringify(row)}`);
+        // The database writes each row as text and that text is saved as it is: reading it as a JavaScript object would
+        // round big numbers. A line break can only be a space between two values here, so one row stays one line.
+        const text = typeof row === 'string' ? row.replace(/[\r\n]+/g, ' ') : JSON.stringify(row);
+        await handle.write(`${first ? '\n' : ',\n'}${text}`);
         first = false;
       }
       rows += page.length;

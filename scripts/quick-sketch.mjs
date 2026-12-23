@@ -10,7 +10,7 @@ import { runCli, isMain } from './provision/common.mjs';
 import { UsageError } from './lib/log.mjs';
 import * as log from './lib/log.mjs';
 import { encodeGif } from './lib/gif.mjs';
-import { renderBlocks, blockProblems, BLOCK_HELP, FRAMES } from './lib/sketch-blocks.mjs';
+import { renderBlocks, blockProblems, blockWarnings, BLOCK_HELP, FRAMES } from './lib/sketch-blocks.mjs';
 
 export const MANIFEST = 'sketch.json';
 export const LIMITS = { minOptions: 2, maxOptions: 4, maxFrames: 6, minFrames: 2, maxBytes: 12_000, maxElements: 80, maxSide: 800, maxAccents: 2 };
@@ -25,7 +25,7 @@ Usage:
   node quick-sketch.mjs all <folder>       check + gif + board in one go.
 
   --tools <dir>  A folder whose node_modules has Playwright (default: the current folder).
-  --scale <n>    Pixel scale for GIFs (default 1, at most 3).
+  --scale <n>    Pixel scale for GIFs (default 2, at most 3).
   --json         Print the result as JSON.
 
 The folder holds sketch.json. Draw each option with a few block lines (the script draws the SVG):
@@ -192,6 +192,7 @@ export async function loadSketch(dir) {
   const draw = (blocks, name, label) => {
     const problems = blockProblems(blocks, frameType);
     for (const pr of problems) errors.push(`${label} ${pr}`);
+    if (!problems.length) for (const w of blockWarnings(blocks, { frame: frameType })) warnings.push(`${label}: ${w}`);
     generated.set(name, renderBlocks(blocks, { frame: frameType, accent }));
     return name;
   };
@@ -378,14 +379,14 @@ async function rasterise(page, svgText, width, height) {
 }
 
 /** Pixel size for a viewBox at a scale, the longest side capped. */
-export function pixelSize(viewBox, scale = 1) {
+export function pixelSize(viewBox, scale = 2) {
   const [, , w, h] = viewBox;
   const s = Math.min(scale, LIMITS.maxSide / Math.max(w, h));
   return { width: Math.max(1, Math.round(w * s)), height: Math.max(1, Math.round(h * s)) };
 }
 
 /** Write <name>.gif per variation (or <name>.anim.svg without a browser). Returns { files, gif, reason }. */
-export async function makeGifs(sketch, { toolsDir = process.cwd(), scale = 1, browserOpener = openBrowser } = {}) {
+export async function makeGifs(sketch, { toolsDir = process.cwd(), scale = 2, browserOpener = openBrowser } = {}) {
   const { spec, svgs, folder } = sketch;
   const files = {};
   if (!spec.variations.length) return { files, gif: false, reason: 'no variations' };
@@ -452,7 +453,7 @@ export async function main(args, deps = {}) {
   const [command, dir] = args._;
   if (!['check', 'board', 'gif', 'all'].includes(command)) throw new UsageError('Say what to do: check, board, gif or all, then the folder. See --help.');
   if (!dir) throw new UsageError('Give the sketch folder, for example: quick-sketch.mjs board .shipyard/sketches/2511-save-button');
-  const scale = args.scale === undefined ? 1 : Number(args.scale);
+  const scale = args.scale === undefined ? 2 : Number(args.scale);
   if (!(scale > 0 && scale <= 3)) throw new UsageError('--scale is a number from 0.5 to 3.');
   const sketch = await loadSketch(dir);
   const notIgnored = (deps.gitIgnores ?? gitIgnores)(sketch.folder) === false;

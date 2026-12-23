@@ -114,7 +114,7 @@ test('a first run creates the project, builds the database, sets sign-in address
   assert.equal(result.ref, REF);
   assert.equal(result.url, `https://${REF}.supabase.co`);
   assert.equal(result.created, true);
-  assert.deepEqual(result.migrations.applied, ['0001_profiles.sql', '0002_items.sql', '0003_email_lookup.sql']);
+  assert.deepEqual(result.migrations.applied, ['0001_profiles.sql', '0002_items.sql', '0003_email_lookup.sql', '0004_limits.sql']);
 
   // Every call used the token; the project was made with the organization slug and the default region.
   assert.ok(fake.state.calls.every((c) => c.auth === `Bearer ${TOKEN}`));
@@ -126,9 +126,9 @@ test('a first run creates the project, builds the database, sets sign-in address
 
   // Migrations ran in filename order and are recorded per app.
   const migrationSql = fake.state.sql.filter((q) => q.includes('insert into public._shipyard_migrations'));
-  assert.equal(migrationSql.length, 3);
+  assert.equal(migrationSql.length, 4);
   assert.ok(migrationSql[0].includes('public.profiles') && migrationSql[1].includes('public.items'));
-  assert.deepEqual([...fake.state.applied], [`${slug}/0001_profiles.sql`, `${slug}/0002_items.sql`, `${slug}/0003_email_lookup.sql`]);
+  assert.deepEqual([...fake.state.applied], [`${slug}/0001_profiles.sql`, `${slug}/0002_items.sql`, `${slug}/0003_email_lookup.sql`, `${slug}/0004_limits.sql`]);
   assert.match(fake.state.sql[0], /_shipyard_migrations/);
   assert.match(fake.state.sql[0], /enable row level security/);
 
@@ -171,13 +171,13 @@ test('running it again changes nothing and creates nothing', async () => {
   assert.equal(again.ok, true);
   assert.equal(again.created, false);
   assert.deepEqual(again.migrations.applied, []);
-  assert.equal(again.migrations.skipped.length, 3);
+  assert.equal(again.migrations.skipped.length, 4);
   assert.equal(fake.count('POST /projects'), 1);
   assert.equal(fake.state.patches.length, 1, 'no second PATCH');
   assert.equal(again.auth.changed, false);
   assert.equal(await readFile(path.join(dir, '.env.local'), 'utf8'), envBefore);
   assert.ok(fake.state.calls.length > callsBefore);
-  assert.equal(fake.state.sql.filter((q) => q.includes('insert into public._shipyard_migrations')).length, 3);
+  assert.equal(fake.state.sql.filter((q) => q.includes('insert into public._shipyard_migrations')).length, 4);
   assert.equal(slug.startsWith('sb-app'), true);
 });
 
@@ -192,7 +192,7 @@ test('a half-finished run continues with the project it already created', async 
   const ok = await P.provisionSupabase({ appDir: dir }, deps(healed));
   assert.equal(ok.created, false);
   assert.equal(healed.count('POST /projects'), 0);
-  assert.deepEqual(ok.migrations.applied, ['0002_items.sql', '0003_email_lookup.sql']);
+  assert.deepEqual(ok.migrations.applied, ['0002_items.sql', '0003_email_lookup.sql', '0004_limits.sql']);
   assert.deepEqual(ok.migrations.skipped, ['0001_profiles.sql']);
 });
 

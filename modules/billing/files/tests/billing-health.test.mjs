@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keyModeResult, pricesResult, webhookResult, portalResult, termsResult } from "../src/lib/billing/health-core.mjs";
+import { keyModeResult, pricesResult, webhookResult, portalResult, refundsResult, termsResult } from "../src/lib/billing/health-core.mjs";
 import { HANDLED_EVENT_TYPES } from "../src/lib/billing/webhook.mjs";
 
 // Fake keys are put together here so no real-looking key sits in the file (the key-leak scan would complain).
@@ -60,4 +60,12 @@ test("terms check: warns until the generated terms have the withdrawal section",
   assert.match(termsResult([]).fix, /legal-generate/);
   assert.equal(termsResult(undefined).status, "warn");
   assert.equal(termsResult([{ id: "the-service" }, { id: "right-to-withdraw" }]).status, "ok");
+});
+
+test("a refund that did not go through is a failure until it is marked done", () => {
+  const s = (over) => ({ id: "sub_1", metadata: { withdrawal_requested_at: "2026-01-01", ...over } });
+  assert.equal(refundsResult([{ id: "sub_0", metadata: {} }, s({ withdrawal_refund: "done" }), s({})]).status, "ok");
+  const open = refundsResult([s({ withdrawal_refund: "open" })]);
+  assert.equal(open.status, "fail");
+  assert.match(open.detail, /1 person withdrew.*sub_1/);
 });

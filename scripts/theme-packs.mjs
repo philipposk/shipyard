@@ -9,9 +9,11 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { bootScript, checkLookRules, checkPacks, mockPage, packsCss } from "./design/packs.mjs";
 
+const USAGE = "usage: theme-packs.mjs check|rules|css|boot|mock <file.json> [--default id] [--app name] [--out file]";
 const [cmd, file, ...rest] = process.argv.slice(2);
+if ([cmd, file, ...rest].some((a) => a === "--help" || a === "-h")) { console.log(USAGE); process.exit(0); }
 const opt = (n) => { const i = rest.indexOf(`--${n}`); return i >= 0 ? rest[i + 1] : undefined; };
-const usage = () => { console.error("usage: theme-packs.mjs check|rules|css|boot|mock <file.json> [--default id] [--app name] [--out file]"); process.exit(2); };
+const usage = () => { console.error(USAGE); process.exit(2); };
 if (!cmd || !file) usage();
 let data;
 try { data = JSON.parse(readFileSync(resolve(file), "utf8")); } catch (e) { console.error(`Could not read ${file}: ${e.message}`); process.exit(2); }

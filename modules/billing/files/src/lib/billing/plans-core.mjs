@@ -80,16 +80,29 @@ export const planById = (plans, id) => plans.find((p) => p.id === id) ?? null;
 /** @param {readonly Plan[]} plans @param {unknown} key */
 export const planByLookupKey = (plans, key) => (typeof key === "string" && key ? plans.find((p) => p.lookupKey === key) ?? null : null);
 
+/**
+ * How many of Stripe's smallest units make 1: 100 for euro, 1 for yen and won, 1000 for dinar.
+ * @param {string} currency
+ */
+export const unitsPerOne = (currency) => {
+  const code = currency.toUpperCase();
+  // Stripe counts these in hundredths although the currency itself has no smaller coin (https://docs.stripe.com/currencies).
+  if (["ISK", "UGX", "HUF", "TWD"].includes(code)) return 100;
+  return 10 ** (new Intl.NumberFormat("en", { style: "currency", currency: code }).resolvedOptions().maximumFractionDigits ?? 2);
+};
+
 /** "Free", "€9", "€9.50". The interval is shown separately. @param {Plan} plan */
 export function formatPrice(plan, locale = "en") {
   if (plan.priceCents === 0) return "Free";
-  const whole = plan.priceCents % 100 === 0;
+  const units = unitsPerOne(plan.currency);
+  const whole = plan.priceCents % units === 0;
+  const digits = Math.round(Math.log10(units));
   return new Intl.NumberFormat(locale, {
     style: "currency",
     currency: plan.currency.toUpperCase(),
-    minimumFractionDigits: whole ? 0 : 2,
-    maximumFractionDigits: 2,
-  }).format(plan.priceCents / 100);
+    minimumFractionDigits: whole ? 0 : digits,
+    maximumFractionDigits: digits,
+  }).format(plan.priceCents / units);
 }
 
 /** @param {Plan} plan */

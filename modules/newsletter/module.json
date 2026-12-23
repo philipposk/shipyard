@@ -5,9 +5,11 @@
     "src/lib/newsletter/email-render.mjs",
     "src/lib/newsletter/core.mjs",
     "src/lib/newsletter/send.mjs",
+    "src/lib/newsletter/deliver.mjs",
     "src/lib/newsletter/intent.mjs",
     "src/lib/newsletter/intent.ts",
     "src/lib/newsletter/admin.ts",
+    "src/lib/newsletter/sender.ts",
     "src/lib/newsletter/store.ts",
     "src/lib/newsletter/health.ts",
     "src/app/api/newsletter/route.ts",
@@ -24,10 +26,12 @@
     "tests/newsletter-core.test.mjs",
     "tests/newsletter-render.test.mjs",
     "tests/newsletter-send.test.mjs",
-    "tests/newsletter-intent.test.mjs"
+    "tests/newsletter-intent.test.mjs",
+    "tests/newsletter-deliver.test.mjs"
   ],
   "migrations": [
-    "newsletter.sql"
+    "newsletter.sql",
+    "newsletter_deliveries.sql"
   ],
   "env": {
     "required": [
@@ -68,6 +72,14 @@
         "subject": "isolation test",
         "body_md": "isolation test"
       }
+    },
+    {
+      "table": "newsletter_deliveries",
+      "ownerColumn": "user_id",
+      "seed": "server",
+      "insert": {
+        "send_id": "00000000-0000-4000-8000-000000000000"
+      }
     }
   ],
   "envExample": [
@@ -97,7 +109,7 @@
     },
     {
       "id": "newsletter-signup-box",
-      "file": "src/app/sign-in/page.tsx",
+      "file": "src/app/sign-in/sign-in-form.tsx",
       "kind": "anchor",
       "anchor": "{error && <p className=\"form-error\"",
       "position": "before",
@@ -124,6 +136,16 @@
       "note": "Make the sign-up box work: add <NewsletterIntentApplier /> (from @/components/newsletter/NewsletterIntentApplier) once in src/app/layout.tsx, next to the other small helpers."
     },
     {
+      "id": "newsletter-during-onboarding",
+      "file": "src/proxy.ts",
+      "kind": "array",
+      "array": "ONBOARDING_ALLOWED",
+      "entry": "\"/api/newsletter\"",
+      "already": "\"/api/newsletter\"",
+      "skipIfFileMissing": true,
+      "note": "Let the tick from the sign-up form be saved while a new person is still finishing their profile: add \"/api/newsletter\" to ONBOARDING_ALLOWED in src/proxy.ts."
+    },
+    {
       "id": "newsletter-health-checks",
       "file": "src/lib/health/checks.ts",
       "kind": "array",
@@ -145,6 +167,16 @@
       "already": "\"newsletter_subscribers\"",
       "skipIfFileMissing": true,
       "note": "List this table of personal data for account deletion in a shared Supabase project: add { table: \"newsletter_subscribers\", column: \"user_id\" } to ACCOUNT_DATA_TABLES in src/lib/account/pre-delete.ts."
+    },
+    {
+      "id": "newsletter-delete-deliveries",
+      "file": "src/lib/account/pre-delete.ts",
+      "kind": "array",
+      "array": "ACCOUNT_DATA_TABLES",
+      "entry": "{ table: \"newsletter_deliveries\", column: \"user_id\" }",
+      "already": "\"newsletter_deliveries\"",
+      "skipIfFileMissing": true,
+      "note": "List this table of personal data for account deletion in a shared Supabase project: add { table: \"newsletter_deliveries\", column: \"user_id\" } to ACCOUNT_DATA_TABLES in src/lib/account/pre-delete.ts."
     }
   ],
   "next": [
@@ -154,6 +186,7 @@
     "Update your privacy policy so it mentions email updates: run legal-generate.mjs again."
   ],
   "requiresFiles": [
-    "src/lib/same-origin.mjs"
+    "src/lib/same-origin.mjs",
+    "src/lib/legal-content.ts"
   ]
 }

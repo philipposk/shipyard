@@ -106,6 +106,96 @@ export function relations(sql) {
 }
 
 
+/** Splits on commas that are not inside brackets. */
+function splitTop(text) {
+  const parts = [];
+  let depth = 0;
+  let cur = "";
+  for (const c of text) {
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (c === "," && depth === 0) {
+      parts.push(cur.trim());
+      cur = "";
+    } else cur += c;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
+/**
+ * How `column` of `table` is tied to the sign-in user: "cascade" (the row goes with the account), "set null" (the row
+ * stays, without the person), "other" (tied, but in a way that blocks deleting the account), "none", or null when the
+ * column cannot be found in the migrations.
+ */
+export function ownerLink(sql, table, column) {
+  const col = column.toLowerCase();
+  const rules = [];
+  let found = false;
+  const read = (text) => {
+    const ref = /\breferences\s+("?[a-z_][\w$]*"?(?:\s*\.\s*"?[a-z_][\w$]*"?)?)/i.exec(text);
+    const target = ref?.[1].replace(/["\s]/g, "").toLowerCase();
+    if (!["auth.users", "public.profiles", "profiles"].includes(target)) return;
+    rules.push(/\bon\s+delete\s+cascade\b/i.test(text) ? "cascade" : /\bon\s+delete\s+set\s+null\b/i.test(text) ? "set null" : "other");
+  };
+  const tableRule = (text) => {
+    const fk = /\bforeign\s+key\s*\(\s*"?([\w$]+)"?\s*\)/i.exec(text);
+    if (fk?.[1].toLowerCase() === col) read(text);
+  };
+  for (const st of statements(sql)) {
+    let m = new RegExp(`^create\\s+(?:unlogged\\s+)?table\\s+(?:if\\s+not\\s+exists\\s+)?${QUALIFIED}\\s*\\(`, "i").exec(st);
+    if (m) {
+      const [schema, name] = qualified(m, 1);
+      if (!isPublicSchema(schema) || name !== table) continue;
+      for (const part of splitTop(st.slice(m[0].length, st.lastIndexOf(")")))) {
+        if (part.replace(/^"/, "").split(/["\s]/)[0].toLowerCase() === col) {
+          found = true;
+          read(part);
+        } else tableRule(part);
+      }
+      continue;
+    }
+    m = new RegExp(`^alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:only\\s+)?${QUALIFIED}\\s+`, "i").exec(st);
+    if (!m) continue;
+    const [schema, name] = qualified(m, 1);
+    if (!isPublicSchema(schema) || name !== table) continue;
+    for (const part of splitTop(st.slice(m[0].length))) {
+      const add = /^add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?"?([\w$]+)"?/i.exec(part);
+      if (add?.[1].toLowerCase() === col) {
+        found = true;
+        read(part);
+      } else tableRule(part);
+    }
+  }
+  if (rules.includes("other")) return "other";
+  return rules[0] ?? (found ? "none" : null);
+}
+
+/**
+ * Tables whose rows go with the account, but that "delete my account" does not know about (it needs the list when the
+ * app shares its Supabase project with other apps), and storage buckets it does not empty.
+ * @param {string} sql all migrations joined @param {{ table: string, ownerColumn?: string }[]} isolation
+ * @param {string} preDelete the text of src/lib/account/pre-delete.ts
+ */
+export function deletionGaps(sql, isolation, preDelete) {
+  const problems = [];
+  const tables = /ACCOUNT_DATA_TABLES[^=]*=\s*\[([\s\S]*?)\n?\];/.exec(preDelete)?.[1] ?? "";
+  const buckets = /USER_FILE_BUCKETS[^=]*=\s*\[([\s\S]*?)\]/.exec(preDelete)?.[1] ?? "";
+  for (const { table, ownerColumn } of isolation) {
+    if (!ownerColumn || ownerLink(sql, String(table).toLowerCase(), ownerColumn) !== "cascade") continue;
+    if (!new RegExp(`table:\\s*["'\`]${table}["'\`]`).test(tables)) {
+      problems.push(`add { table: "${table}", column: "${ownerColumn}" } to ACCOUNT_DATA_TABLES in src/lib/account/pre-delete.ts, or "delete my account" leaves those rows behind when the app shares its Supabase project`);
+    }
+  }
+  const text = sql.replace(/--[^\n]*/g, "");
+  for (const m of text.matchAll(/\binsert\s+into\s+storage\s*\.\s*buckets\b[^;]*?\bvalues\s*\(\s*'([^']+)'/gi)) {
+    if (!new RegExp(`["'\`]${m[1].replace(/[^\w-]/g, ".")}["'\`]`).test(buckets)) {
+      problems.push(`add "${m[1]}" to USER_FILE_BUCKETS in src/lib/account/pre-delete.ts, or deleting an account leaves the person's files behind`);
+    }
+  }
+  return problems;
+}
+
 /** Roles named after the last ` to ` or ` from `. */
 function rolesAfter(st, word) {
   const idx = st.toLowerCase().lastIndexOf(` ${word} `);
@@ -176,6 +266,14 @@ export function findProblems(sql, isolation = []) {
     if (!isolation.some((e) => String(e.table).toLowerCase() === table)) {
       problems.push(`add { "table": "${table}", "ownerColumn": "..." } to supabase/isolation.json so verify tests it`);
     }
+    const owner = isolation.find((e) => String(e.table).toLowerCase() === table)?.ownerColumn;
+    // A column called "id" that points nowhere belongs to a log, not to a person.
+    const link = owner ? ownerLink(sql, table, owner) : null;
+    if (link === "none" && owner !== "id") {
+      problems.push(`public.${table}.${owner} is not tied to the sign-in user, so its rows stay for ever after "delete my account". Write: ${owner} uuid references auth.users on delete cascade`);
+    } else if (link === "other") {
+      problems.push(`public.${table}.${owner} points at the sign-in user without "on delete cascade", so nobody with rows there can delete their account. Add: on delete cascade`);
+    }
   }
   for (const st of sts) {
     if (/^alter\s+table\b.*\b(?:disable|no\s+force)\s+row\s+level\s+security\b/i.test(st)) {
@@ -228,7 +326,24 @@ export function findProblems(sql, isolation = []) {
     }
   }
 
+  // 3b. Signed-in people may write only the profile columns listed one by one. A grant on the whole table would let
+  //     anyone make themselves admin.
+  for (const st of sts) {
+    if (!/^grant\b/i.test(st) || !grantedTo(st).includes("authenticated")) continue;
+    const names = tablesInPrivilege(st, "to");
+    if (!names.includes("profiles") && !names.includes("*")) continue;
+    const what = splitTop(st.slice(5, st.search(/\son\s/i))).map((p) => p.trim().toLowerCase());
+    if (what.some((p) => /^(?:insert|update|all(?:\s+privileges)?)$/.test(p))) {
+      problems.push(`a grant lets signed-in people write every column of public.profiles, is_admin included: ${st.slice(0, 90)}. Name the columns: grant update (display_name, bio, your_column) on public.profiles to authenticated`);
+    }
+    if (what.some((p) => /\bis_admin\b/.test(p) && /^(?:insert|update|all)/.test(p))) problems.push("a grant lets signed-in people change is_admin on their own profile");
+  }
+
   // 4. Security definer functions run with their owner's power, so nobody but the server key may call them.
+  //    One kind is different: a function without arguments that a policy asks for the ids the signed-in person may see
+  //    (team_id in (select public.my_team_ids())). It can only answer about the caller, and signed-in people must be able
+  //    to run it, or the policy fails.
+  const policies = sts.filter((st) => /^(?:create|alter)\s+policy\b/i.test(st));
   for (const st of sts) {
     const m = new RegExp(`^create\\s+(?:or\\s+replace\\s+)?function\\s+${QUALIFIED}\\s*\\(`, "i").exec(st);
     if (!m || !/\bsecurity\s+definer\b/i.test(st)) continue;
@@ -243,19 +358,35 @@ export function findProblems(sql, isolation = []) {
       const from = /\bfrom\s+(.+)$/i.exec(r);
       for (const role of (from?.[1] ?? "").split(",")) revoked.add(role.replace(/"/g, "").trim().toLowerCase());
     }
-    const missing = ["public", "anon", "authenticated"].filter((role) => !revoked.has(role));
+    const noArguments = /^\s*\)/.test(st.slice(m[0].length));
+    const inPolicy = noArguments && policies.some((p) => new RegExp(`\\bselect\\s+(?:\\w+\\s*\\.\\s*)?${name.replace(/[^\w]/g, ".")}\\s*\\(\\s*\\)`, "i").test(p));
+    const closed = inPolicy ? ["public", "anon"] : ["public", "anon", "authenticated"];
+    const missing = closed.filter((role) => !revoked.has(role));
     if (missing.length > 0) {
-      problems.push(`function ${name} is security definer but is still callable by ${missing.join(", ")}. Add: revoke execute on function public.${name}(...) from public, anon, authenticated;`);
+      problems.push(`function ${name} is security definer but is still callable by ${missing.join(", ")}. Add: revoke execute on function public.${name}(${noArguments ? "" : "..."}) from ${closed.join(", ")};`);
+    }
+    if (inPolicy && !sts.some((s) => /^grant\s+(?:all|execute)\b/i.test(s) && new RegExp(`\\bfunction\\s+[^;]*\\b${name}\\s*\\(`, "i").test(s) && grantedTo(s).includes("authenticated"))) {
+      problems.push(`function ${name} is used in a policy, so signed-in people must be able to run it. Add: grant execute on function public.${name}() to authenticated;`);
     }
   }
 
   // 5. Policies run their condition once per row. A bare auth.uid() / auth.jwt() or a function called with a column
   //    (has_access(library_id)) runs again for every row: thousands of rows means seconds per query. Wrap auth calls
-  //    in a subselect, and check membership as  col in (select private.allowed_ids())  so Postgres runs it once.
-  for (const st of sts) {
-    const policy = new RegExp(`^(?:create|alter)\\s+policy\\s+${NAME}\\s+on\\s+`, "i").exec(st);
+  //    in a subselect, and check membership as  col in (select public.my_allowed_ids())  so Postgres runs it once.
+  //    A policy that a later migration makes again (a file that has run is never edited) is judged by the last one.
+  const policyOn = (st, verb) => {
+    const m = new RegExp(`^${verb}\\s+policy\\s+${NAME}\\s+on\\s+(?:only\\s+)?([\\w".]+)`, "i").exec(st);
+    return m && { name: m[1] ?? m[2], table: m[3].replace(/"/g, "").toLowerCase() };
+  };
+  for (const [at, st] of sts.entries()) {
+    const policy = policyOn(st, "(?:create|alter)");
     if (!policy) continue;
-    const name = policy[1] ?? policy[2];
+    const { name } = policy;
+    const madeAgain = sts.slice(at + 1).some((later) => {
+      const p = policyOn(later, "create");
+      return p && p.name === name && p.table === policy.table;
+    });
+    if (madeAgain) continue;
     const cond = st.replace(/"(?:[^"]|"")*"/g, '"x"').split(/\s+(?:using|with\s+check)\b/i).slice(1).join(" ");
     for (const m of cond.matchAll(/\bauth\s*\.\s*(uid|jwt|role|email)\s*\(\s*\)/gi)) {
       const before = cond.slice(0, m.index).replace(/\s+/g, " ").trimEnd().toLowerCase();
@@ -268,7 +399,7 @@ export function findProblems(sql, isolation = []) {
       const fn = m[2].toLowerCase();
       if (["coalesce", "lower", "upper", "exists", "any", "all", "in", "select", "and", "or", "not", "using", "check"].includes(fn)) continue;
       if (m[1] && /^auth\s*\.$/i.test(m[1].trim())) continue;
-      problems.push(`policy "${name}" calls ${fn}(${m[3]}) once per row. Check it as  ${m[3]} in (select <schema>.allowed_ids())  with a stable security definer function that returns the allowed ids.`);
+      problems.push(`policy "${name}" calls ${fn}(${m[3]}) once per row. Check it as  ${m[3]} in (select public.my_allowed_ids())  with a stable security definer function without arguments that returns the ids the signed-in person may use.`);
       break;
     }
   }

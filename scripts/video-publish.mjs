@@ -10,7 +10,7 @@ import { runCli, isMain, resolveAppDir, readAppConfig, updateAppConfig, Provisio
 import { videoDirOf, pathExists, checkMediaTools, mediaToolsError, tailLines, mb, requireVideoApp } from './video/common.mjs';
 import {
   MAX_BYTES, encodeAttempts, buildEncodeArgs, buildPosterArgs, probeSizeArgs, probeDurationArgs, parseSize, parseDuration,
-  defaultPosterAt, defaultWebName, WEB_NAME_RE, moveCuesToTop, jsxSnippet, htmlSnippet, LANG_RE,
+  defaultPosterAt, defaultWebName, WEB_NAME_RE, moveCuesToTop, renderTag, jsxSnippet, htmlSnippet, LANG_RE,
 } from './video/encode.mjs';
 import { patchProxyForVideo } from './video/app-patches.mjs';
 
@@ -19,12 +19,13 @@ Make the web copy of a finished video and put it in your app.
 
 Usage:
   node video-publish.mjs <app-folder> <render> [--name <file-name>] [--poster-at <seconds>] [--vtt <tag>]
-                         [--captions-top] [--no-captions] [--lang <code>] [--max-mb <n>] [--no-patch]
+                         [--replace] [--captions-top] [--no-captions] [--lang <code>] [--max-mb <n>] [--no-patch]
                          [--general] [--public-dir <folder>] [--json]
 
   <render>        the render's name (like acme-light-nomusic) or its path inside video/out/
   --name          file name for the web copy, without extension. Default: demo-light, demo-dark, demo-light-phone...
                   Use plain names, not your product's name.
+  --replace       put this video in the place of another one that already has the name
   --poster-at     second to take the poster picture from (pick a frame where the screen is full). Default: just under halfway.
   --vtt           tag whose captions file (video/out/<tag>.vtt) to copy. Default: found from the render's name.
   --captions-top  put the captions at the top of the picture (use when the video already shows text at the bottom)
@@ -37,7 +38,7 @@ Usage:
   --public-dir    the app's folder for files served as they are. Default: public. The files go in <folder>/video/.
   --json          print the result as JSON
 
-Writes public/video/<name>.mp4, <name>.jpg and demo.vtt. It also lets signed-out visitors open mp4, webm and vtt files
+Writes public/video/<name>.mp4, <name>.jpg and <name>.vtt. It also lets signed-out visitors open mp4, webm and vtt files
 by adding them to the static file types in src/proxy.ts (otherwise the proxy sends them to the sign-in page).
 The voice is made by AI: keep the note "Narrated with an AI voice" next to the video.
 Exit code: 0 ok, 1 something to fix, 2 wrong options.
@@ -112,6 +113,10 @@ export async function main(args, deps = {}) {
     throw new ProvisionError(`This app has no ${publicRel}/ folder. Pass --public-dir with the folder it serves files from as they are (for example static or web).`);
   }
   const publishDir = path.join(appDir, publishRel);
+  const already = app === 'shipyard' ? ((await readAppConfig(appDir)).video?.published ?? []).find((x) => x.name === base) : null;
+  if (already?.render && renderTag(already.render) !== renderTag(render.name) && !args.replace) {
+    throw new ProvisionError(`${base} is already the web copy of another video (${already.render}). Give this one its own name, for example --name ${base}-2, or add --replace to put it in the other's place.`);
+  }
   await mkdir(publishDir, { recursive: true });
 
   // Size and length of the render
@@ -157,9 +162,9 @@ export async function main(args, deps = {}) {
     if (src) {
       let text = await readFile(src, 'utf8');
       if (args['captions-top']) text = moveCuesToTop(text);
-      vttOut = path.join(publishDir, 'demo.vtt');
+      vttOut = path.join(publishDir, `${base}.vtt`);
       await writeFile(vttOut, text);
-      log.ok(`${path.join(publishRel, 'demo.vtt')} (captions${args['captions-top'] ? ' at the top' : ''}).`);
+      log.ok(`${path.join(publishRel, `${base}.vtt`)} (captions${args['captions-top'] ? ' at the top' : ''}).`);
     } else {
       log.warn('No captions file found for this render (video/out/<tag>.vtt). Pass --vtt <tag> if you want captions.');
     }
@@ -223,7 +228,7 @@ export async function main(args, deps = {}) {
 if (isMain(import.meta.url)) {
   await runCli({
     argv: process.argv.slice(2),
-    spec: { string: ['name', 'poster-at', 'vtt', 'max-mb', 'lang', 'public-dir'], boolean: ['captions-top', 'no-captions', 'no-patch', 'general'] },
+    spec: { string: ['name', 'poster-at', 'vtt', 'max-mb', 'lang', 'public-dir'], boolean: ['captions-top', 'no-captions', 'no-patch', 'general', 'replace'] },
     help: HELP,
     main,
   });

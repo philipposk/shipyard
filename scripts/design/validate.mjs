@@ -1,6 +1,6 @@
 // Checks a token file the way a careful designer would: is it complete, can people read it,
 // is it the "default AI look"? Also repairs small contrast problems automatically.
-import { contrast, hexToHsl, hslToHex, isHex, normalizeHex } from './color.mjs';
+import { contrast, hexToHsl, hslToHex, isHex, mix, normalizeHex } from './color.mjs';
 import { COLOR_KEYS, COLOR_WORDS, DEFAULT_LAYOUT, DEFAULT_TYPE, ENUMS, ID_RE, RADIUS_MAX, SHADOWS, THEMES, headingFont, isObject } from './tokens.mjs';
 import { isAllowedFont, allowedFontNames, subsetsForLanguages, missingSubsets, suggestCoveringFonts, subsetWords, nearestHeadingWeight, SYSTEM_FONT } from './fonts.mjs';
 
@@ -12,10 +12,24 @@ const RULES = [
   ['muted', 'card', 4.5, 'the grey text on cards'],
   ['accentContrast', 'accent', 4.5, 'the text on accent buttons'],
   ['dangerContrast', 'danger', 4.5, 'the text on error buttons'],
+  ['danger', 'background', 4.5, 'error messages on the page background'],
+  ['danger', 'card', 4.5, 'error messages on cards'],
   ['accent', 'background', 3, 'the accent colour against the page background'],
   ['accent', 'card', 3, 'the accent colour against cards'],
   ['focus', 'background', 3, 'the keyboard focus outline'],
 ];
+
+/**
+ * Colours the app mixes itself (the same mixes as --accent-text, --accent-soft and --input-line in the template's
+ * globals.css). Small accent-coloured words and the outline of a field are drawn with these, so these are what is measured.
+ */
+export function mixedColours(c, theme) {
+  return {
+    accentText: mix(c.accent, c.foreground, 0.28),
+    accentSoft: mix(c.accent, c.card, theme === 'dark' ? 0.93 : 0.91),
+    inputLine: mix(c.foreground, c.card, 0.44),
+  };
+}
 
 const round1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
 const themeWord = (theme) => (theme === 'dark' ? 'dark look' : 'light look');
@@ -152,6 +166,14 @@ export function validateTokens(input, { languages = ['en'] } = {}) {
         err('contrast', `In the ${themeWord(theme)}, the contrast is too low for ${words} (${round1(ratio)} to 1, needs at least ${min} to 1).`, { theme, pair: [a, b], ratio, min });
       }
     }
+    if (c.accent && c.foreground && c.card && c.background) {
+      const m = mixedColours(c, theme);
+      const low = (ratio, min, words, pair) => {
+        if (ratio < min) err('contrast', `In the ${themeWord(theme)}, the contrast is too low for ${words} (${round1(ratio)} to 1, needs at least ${min} to 1).`, { theme, pair, ratio, min });
+      };
+      low(Math.min(contrast(m.accentText, c.background), contrast(m.accentText, c.card), contrast(m.accentText, m.accentSoft)), 4.5, 'links and the current menu item', ['accent', 'foreground']);
+      low(contrast(m.inputLine, c.card), 3, 'the outline of a field', ['foreground', 'card']);
+    }
     if (c.foreground && c.background && contrast(c.foreground, c.background) >= 4.5 && contrast(c.foreground, c.background) < 7) {
       warn('contrast-aaa', `In the ${themeWord(theme)}, the main text is readable but not crisp (${round1(contrast(c.foreground, c.background))} to 1; 7 to 1 is better).`, { theme });
     }
@@ -159,7 +181,7 @@ export function validateTokens(input, { languages = ['en'] } = {}) {
       warn('line-invisible', `In the ${themeWord(theme)}, the thin lines are almost invisible against cards (${round1(contrast(c.line, c.card))} to 1).`, { theme });
     }
     if (c.lineStrong && c.card && contrast(c.lineStrong, c.card) < 1.5) {
-      warn('input-border-faint', `In the ${themeWord(theme)}, input borders are very faint against cards (${round1(contrast(c.lineStrong, c.card))} to 1).`, { theme });
+      warn('input-border-faint', `In the ${themeWord(theme)}, the outlines of buttons are very faint against cards (${round1(contrast(c.lineStrong, c.card))} to 1).`, { theme });
     }
     if (c.background && c.card && c.background === c.card) {
       warn('flat', `In the ${themeWord(theme)}, the page and the cards are the same colour, so cards only show by their border.`, { theme });
@@ -265,18 +287,30 @@ export function autoFix(input) {
       }
     };
 
+    // main text first: links and field outlines are mixed from it
+    set('foreground', nudgeAway(c.foreground, [c.background, c.card], (x) => contrast(x, c.background) >= 4.5 && contrast(x, c.card) >= 4.5
+      && contrast(mixedColours({ ...c, foreground: x }, theme).inputLine, c.card) >= 3),
+      `made the main text ${hexToHsl(c.background).l > 0.5 ? 'darker' : 'lighter'} so it is readable`);
     // grey text readable on page and cards
     set('muted', nudgeAway(c.muted, [c.background, c.card], (x) => contrast(x, c.background) >= 4.5 && contrast(x, c.card) >= 4.5),
       `made the grey text a bit ${hexToHsl(c.background).l > 0.5 ? 'darker' : 'lighter'} so it is readable`);
     // focus outline visible
     set('focus', nudgeAway(c.focus, [c.background], (x) => contrast(x, c.background) >= 3),
       'made the keyboard focus outline stronger so it is easy to see');
-    // input borders not faint
+    // button outlines not faint
     set('lineStrong', nudgeAway(c.lineStrong, [c.card], (x) => contrast(x, c.card) >= 1.5),
-      'made the input borders a little stronger so fields are easy to find');
+      'made the button outlines a little stronger so they are easy to see');
     // accent visible against page and cards (accent moves last)
     set('accent', nudgeAway(c.accent, [c.background, c.card], (x) => contrast(x, c.background) >= 3 && contrast(x, c.card) >= 3),
       `made the accent colour a bit ${hexToHsl(c.background).l > 0.5 ? 'darker' : 'lighter'} so buttons and links stand out`);
+    // links and the current menu item: small words in the accent mixed with the text colour
+    set('accent', nudgeAway(c.accent, [c.background, c.card], (x) => {
+      const m = mixedColours({ ...c, accent: x }, theme);
+      return [c.background, c.card, m.accentSoft].every((bg) => contrast(m.accentText, bg) >= 4.5);
+    }), `made the accent colour a bit ${hexToHsl(c.background).l > 0.5 ? 'darker' : 'lighter'} so links are easy to read`);
+    // error messages
+    set('danger', nudgeAway(c.danger, [c.background, c.card], (x) => contrast(x, c.background) >= 4.5 && contrast(x, c.card) >= 4.5),
+      `made the error colour a bit ${hexToHsl(c.background).l > 0.5 ? 'darker' : 'lighter'} so error messages are readable`);
     // text on accent / error buttons (after the accent settled)
     set('accentContrast', nudge(c.accentContrast, (x) => contrast(x, c.accent) >= 4.5), 'changed the text colour on accent buttons so it is readable');
     set('dangerContrast', nudge(c.dangerContrast, (x) => contrast(x, c.danger) >= 4.5), 'changed the text colour on error buttons so it is readable');

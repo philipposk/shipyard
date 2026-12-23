@@ -30,10 +30,10 @@ test('video still offers a real screen recording, and email keeps its registrar 
 
 test('a look does not silently change the menu, and review security helpers stay on the strongest model', () => {
   const presets = readFileSync(path.join(skillsDir, 'design/references/presets.md'), 'utf8');
-  assert.match(presets, /--keep-layout` unless the student asked for that look's menu/);
+  assert.match(presets, /its menu differs from the app's, ask once/);
   assert.doesNotMatch(presets, /applying one changes the structure as well as the colours/);
   const apply = readFileSync(path.join(skillsDir, 'design/references/apply-design.md'), 'utf8');
-  assert.match(apply, /design skill passes `--keep-layout` unless the student asked/);
+  assert.match(apply, /The script always says when the menu changed/);
   const header = readFileSync(path.join(root, 'scripts/agents/header.md'), 'utf8');
   assert.match(header, /review skill assigns its sign-in, data-rules, live-audio, AI-cost and database helpers your strongest model/);
   assert.doesNotMatch(header, /helpers there only do mechanical work/);

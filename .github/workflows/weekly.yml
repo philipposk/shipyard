@@ -1,0 +1,38 @@
+# What this does: once a week, plants known mistakes in a sample app to see that the tests still notice them, and
+# says when the prices and facts the skills quote have not been looked at for a while. GitHub emails the owner on red.
+name: Weekly
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mistakes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+      - name: Git identity for the tests
+        run: |
+          git config --global user.email "ci@example.com"
+          git config --global user.name "CI"
+          git config --global init.defaultBranch main
+      - run: node tests/real-app/make.mjs "$RUNNER_TEMP/sample" --no-checks
+      - run: node tests/real-app/mutations.mjs "$RUNNER_TEMP/sample/real-app"
+  facts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: node scripts/facts-age.mjs

@@ -245,6 +245,26 @@ export function buildAlertEmail(input) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Errors nobody caught on the server
+
+/**
+ * The report for an uncaught server error. The address is the route's pattern ("/notes/[id]"), never the visited
+ * address, which can carry ids and one-time codes.
+ * @param {unknown} error @param {{ routePath: string, routeType: string, method: string }} where
+ */
+export function serverReport(error, { routePath, routeType, method }) {
+  const route = String(routePath || "unknown").slice(0, 200);
+  const message = describeError(error);
+  const digest = error && typeof error === "object" && "digest" in error ? String(error.digest).slice(0, 64) : "";
+  return {
+    area: "server",
+    fingerprint: fingerprintFor(`server:${route}`, message),
+    message: `${message}\nWhere: ${method} ${route} (${routeType})${/^[A-Za-z0-9_@-]+$/.test(digest) ? `\nError code: ${digest}` : ""}`,
+    detail: { route, kind: routeType },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // What the browser sends to POST /api/errors
 
 /**
@@ -255,6 +275,10 @@ const URL_RE = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+/gi;
 
 /** How many client reports one server takes in a minute, from everyone together. A brake on a flood of made-up reports. */
 export const CLIENT_REPORTS_PER_MINUTE = 60;
+/** How many client reports are kept in 24 hours. Anyone can post them, so they must not fill the table. */
+export const CLIENT_REPORTS_PER_DAY = 200;
+/** The area of every report a browser sent. */
+export const CLIENT_AREA = "client";
 /** All crashed-page reports share this one email slot, so together they send at most one email per ERROR_ALERT_HOURS. */
 export const CLIENT_EMAIL_KEY = "client";
 
@@ -298,7 +322,7 @@ export function parseClientReport(raw) {
   return {
     ok: true,
     report: {
-      area: "client",
+      area: CLIENT_AREA,
       // Built here, not taken from the browser: anyone can post to this route, so they must not choose a fingerprint
       // (they could hide a real problem behind a made-up one, or make up thousands of emails).
       fingerprint: `client:${route}:${hashString(normalizeMessage(message))}`.slice(0, MAX_FINGERPRINT),

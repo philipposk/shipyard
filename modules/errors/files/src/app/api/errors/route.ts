@@ -4,6 +4,7 @@ import { isSameOrigin } from "@/lib/same-origin.mjs";
 import { getSessionUser } from "@/lib/session";
 import { CLIENT_REPORTS_PER_MINUTE, MAX_REPORT_BYTES, clientAlert, clientKey, createRateLimit, parseClientReport } from "@/lib/errors/core.mjs";
 import { reportError } from "@/lib/errors/report";
+import { roomForClientReport } from "@/lib/errors/store";
 
 export const runtime = "nodejs";
 
@@ -31,6 +32,11 @@ export async function POST(request: Request) {
   const parsed = parseClientReport(await request.text().catch(() => ""));
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: parsed.status });
   const { report } = parsed;
+  // An error code means the crash happened on the server, where src/instrumentation.ts has already logged the real words.
+  if (report.digest) return NextResponse.json({ ok: true });
+  if (!(await roomForClientReport().catch(() => false))) {
+    return NextResponse.json({ error: "Too many reports today." }, { status: 429, headers: { "Retry-After": "3600" } });
+  }
 
   let userId: string | null = null;
   try {
@@ -41,7 +47,7 @@ export async function POST(request: Request) {
   await reportError({
     area: report.area,
     fingerprint: report.fingerprint,
-    message: `${report.message}\nPage: ${report.route}${report.digest ? `\nError code: ${report.digest}` : ""}`,
+    message: `${report.message}\nPage: ${report.route}`,
     userId,
     detail: { route: report.route, source: report.source },
     ...clientAlert(),

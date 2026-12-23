@@ -63,16 +63,17 @@ test('signup modes: starter is the default, verified goes through Supabase signU
   assert.match(signup, /auth\.signUp\(/);
   assert.match(signup, /emailRedirectTo: confirmRedirectUrl\(SITE_URL\)/);
   assert.match(signup, /isHiddenExistingUser/);
-  assert.match(signup, /email_confirm: true/, 'starter mode keeps confirming on the server');
-  const starter = signup.slice(signup.indexOf('async function starterSignup'), signup.indexOf('async function verifiedSignup'));
+  assert.match(signup, /password: placeholderPassword\(\)/, 'the typed address must be proven before anyone picks a password');
+  assert.doesNotMatch(signup.slice(signup.indexOf('async function verifiedSignup')), /status: 409, /);
+  const starter = await read('src/lib/auth/starter-signup.mjs');
   assert.match(starter, /createUser\(\{[\s\S]*email_confirm: true/);
   const createCall = starter.match(/createUser\(\{[\s\S]*?\}\);/)?.[0] ?? '';
-  assert.doesNotMatch(createCall, /password/);
+  assert.doesNotMatch(createCall, /password(?!_pending)/);
   assert.match(starter, /updateUserById\([\s\S]*password/);
-  assert.ok(starter.indexOf('updateUserById') < starter.indexOf('deleteUser'), 'a failed password set deletes the user just created');
+  assert.match(starter, /password_pending: true/, 'a half-made account is finished by the next try');
   // The refusals still come before any account is made, in both modes; Google only blocks starter mode.
   assert.ok(signup.indexOf('process.env.ADMIN_EMAIL') < signup.indexOf('Signup(trimmed'));
-  assert.match(signup, /SIGNUP_MODE === "starter" && GOOGLE_SIGNIN_ENABLED/);
+  assert.match(signup, /SIGNUP_MODE === "verified"\) \{[\s\S]*?\}\n[\s\S]*if \(GOOGLE_SIGNIN_ENABLED\)/);
   assert.match(signup, /status: 409/);
   const route = await read('src/app/api/auth/signup/route.ts');
   assert.match(route, /needsConfirmation/);
@@ -81,17 +82,17 @@ test('signup modes: starter is the default, verified goes through Supabase signU
 test('verified sign-up: resend route is rate limited, same answer for every email, public in the proxy, never uses the server key', async () => {
   const route = await read('src/app/api/auth/resend-confirmation/route.ts');
   assert.match(route, /SIGNUP_MODE !== "verified"/);
-  assert.match(route, /createLimiter/);
-  assert.match(route, /cooldownMs: 60 \* 1000/);
+  assert.match(route, /sharedLimiter\("resend-ip"/);
+  assert.match(route, /isSameOrigin\(/);
   assert.match(route, /status: 429/);
-  assert.match(route, /after\(\(\) => resend\(email\)\)/, 'the send happens after the answer, so timing does not leak');
+  assert.match(route, /after\(async \(\) => \{[\s\S]*resend\(email\)/, 'the send happens after the answer, so timing does not leak');
   assert.match(route, /auth\.resend\(\{[\s\S]*type: "signup"/);
   assert.ok(!/createSupabaseAdmin|SERVICE_ROLE/.test(route));
   assert.match(await read('src/proxy.ts'), /"\/api\/auth\/resend-confirmation"/);
   const confirm = await read('src/app/auth/confirm/route.ts');
   assert.match(confirm, /exchangeCodeForSession/);
   assert.match(confirm, /confirm_failed/);
-  const page = await read('src/app/sign-in/page.tsx');
+  const page = await read('src/app/sign-in/sign-in-form.tsx');
   assert.match(page, /Check your email/);
   assert.match(page, /isEmailNotConfirmed/);
   assert.match(page, /\/api\/auth\/resend-confirmation/);
@@ -169,7 +170,9 @@ test('.env.example and AGENTS.md carry the new settings and rules (and the old r
   const env = await read('.env.example');
   assert.match(env, /^NEXT_PUBLIC_SIGNUP_MODE=starter$/m);
   assert.match(env, /^NEXT_PUBLIC_CONTACT_EMAIL=$/m);
-  const agents = await read('AGENTS.md');
+  // The long rules live in docs/LAUNCH-RULES.md, and AGENTS.md (read at every start) points there.
+  assert.match(await read('AGENTS.md'), /Read `docs\/LAUNCH-RULES\.md` before touching sign-up/);
+  const agents = `${await read('AGENTS.md')}\n${await read('docs/LAUNCH-RULES.md')}`;
   for (const re of [/NEXT_PUBLIC_SIGNUP_MODE/, /`starter`/, /`verified`/, /Account deletion/, /PRE_DELETE_HOOKS/, /legal-generate/, /legal-content\.ts/, /\/admin\/health/, /HEALTH_CHECKS/, /NEXT_PUBLIC_CONTACT_EMAIL/, /on delete cascade/, /Starter-mode emails are not verified/]) {
     assert.match(agents, re, String(re));
   }

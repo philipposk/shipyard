@@ -28,6 +28,19 @@ test('logoProblems accepts a square drawing and names what is wrong with others'
   assert.deepEqual(logo.logoProblems('<svg viewBox="0 0 9 9"><use href="#a"/></svg>'), []);
 });
 
+test('logoProblems allows only shapes: nothing that loads, links or runs gets into the icon', () => {
+  const bad = [
+    "<image href='http://x.test/a.png'/>", "<use href='http://x.test/a.svg#b'/>", '<use xlink:href = "data:image/svg+xml,x"/>',
+    '<style>@import "http://x.test/a.css";</style>', '<foreignObject><iframe src="http://x.test"></iframe></foreignObject>',
+    '<rect style="fill:url(http://x.test/a)"/>', '<rect fill="url(\'http://x.test/a\')"/>', '<rect fill="u\\72l(http://x.test)"/>',
+    '<a href="#x"><rect/></a>', '<rect onclick=x()/>', '<animate attributeName="href"/>', '<feImage href="http://x.test/a.png"/>',
+    '<rect title=">" onload="x()"/>', '<!--><script>x()</script-->',
+  ];
+  for (const inner of bad) assert.notDeepEqual(logo.logoProblems(`<svg viewBox="0 0 9 9">${inner}</svg>`), [], inner);
+  const good = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9"><!-- made by hand --><title>Mark</title><defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><rect fill="url(#g)" style="opacity:.5"/><use xlink:href="#g"/></svg>';
+  assert.deepEqual(logo.logoProblems(good), []);
+});
+
 test('combinedSvg holds both drawings, follows the device, and keeps their ids apart', () => {
   const svg = logo.combinedSvg({ light, dark });
   assert.match(svg, /@media \(prefers-color-scheme: dark\)\{\.l\{display:none\}\.d\{display:inline\}\}/);
@@ -86,6 +99,8 @@ test('logoHeadTags put the svg after the PNGs and swap the manifest in dark mode
 test('the sheet shows both modes at the small sizes and escapes the name', () => {
   const page = logo.logoSheetPage({ light, dark, name: 'A<b>' });
   assert.match(page, /A&lt;b&gt;/);
+  const ids = [...page.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length, 'no id is used twice: a browser would use the first one for all');
   assert.match(page, /width="16"/);
   assert.match(page, /#f4ecdc/);
   assert.match(page, /#141110/);

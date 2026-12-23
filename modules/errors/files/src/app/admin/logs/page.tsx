@@ -50,8 +50,8 @@ export default async function LogsPage({ searchParams }: { searchParams: SearchP
 
       {rows === null ? (
         <section className="card card-pad space-y-2" role="alert">
-          <h2 className="m-0">The log could not be read</h2>
-          <p className="m-0 muted">Run provision-supabase.mjs in Shipyard again so the error_log table exists, then reload this page.</p>
+          <h2>The log could not be read</h2>
+          <p className="muted">Run provision-supabase.mjs in Shipyard again so the error_log table exists, then reload this page.</p>
         </section>
       ) : (
         <>
@@ -71,19 +71,19 @@ export default async function LogsPage({ searchParams }: { searchParams: SearchP
 
           {groups.length === 0 ? (
             <section className="card card-pad space-y-2">
-              <h2 className="m-0">Nothing to look at</h2>
-              <p className="m-0 muted">No problems in the last 30 days{includeResolved ? "" : " that are not marked resolved"}.</p>
+              <h2>Nothing to look at</h2>
+              <p className="muted">No problems in the last 30 days{includeResolved ? "" : " that are not marked resolved"}.</p>
             </section>
           ) : (
-            <ul className="space-y-3 list-none m-0 p-0" aria-label="Problems">
+            <ul className="space-y-3 list-none p-0" aria-label="Problems">
               {groups.map((g) => (
                 <li key={g.fingerprint} className="card card-pad space-y-2">
-                  <p className="m-0 muted">
+                  <p className="muted">
                     {g.area} · {g.count} {g.count === 1 ? "time" : "times"}
                     {g.resolved ? " · resolved" : ""}
                   </p>
-                  <p className="m-0 break-words" style={{ whiteSpace: "pre-wrap" }}>{g.message}</p>
-                  <p className="m-0 muted">
+                  <p className="break-words" style={{ whiteSpace: "pre-wrap" }}>{g.message}</p>
+                  <p className="muted">
                     First seen {formatWhen(g.firstSeen)} · last seen {formatWhen(g.lastSeen)}
                   </p>
                   {!g.resolved && <ResolveButton fingerprint={g.fingerprint} />}

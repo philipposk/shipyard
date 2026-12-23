@@ -2,7 +2,7 @@
 # the secrets guard, the key scan, the setup and provisioning scripts, the app template's tests,
 # and a check that hooks.json and the plugin files are well formed.
 # A green tick on the pull request means they all passed. Only merge a pull request when it is green.
-# (GitHub cannot block a merge on a free private repository, so this rule is yours to keep.)
+# The rules of the main branch ask for these jobs. A release runs them too (release.yml calls this file).
 name: Tests
 
 on:
@@ -10,12 +10,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  # When a release calls this file, github.workflow is "Release", so the two runs on main never cancel each other.
+  group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,8 +30,8 @@ jobs:
         # The setup check requires Node 22 or newer, so older lines are not tested.
         node: ["22", "24"]
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node }}
       # The tests make small git repositories, so git needs a name once.
@@ -71,20 +73,49 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/check-release.mjs
 
-  # Windows and macOS: the plugin's own tests on Node 22. The audience includes Windows beginners and there is
-  # Windows-only code (scripts/lib/run.mjs, path handling in the guard). Reported, but not yet required to pass:
-  # a red result here is a bug to fix, not a reason to hold a merge.
+  # The app a student gets, with every add-on: types, style, its own tests and a full build, then the finished app
+  # running against a real Postgres (tests/real-app), and the design tools in a real browser.
+  real-app:
+    name: real app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+      - name: Git identity for the tests
+        run: |
+          git config --global user.email "ci@example.com"
+          git config --global user.name "CI"
+          git config --global init.defaultBranch main
+      - name: Make the app and build it
+        run: node tests/real-app/make.mjs "$RUNNER_TEMP/sample"
+      - name: Use it (sign-in, privacy, payments, deleting an account)
+        run: SHIPYARD_REAL_APP="$RUNNER_TEMP/sample/real-app" node --test tests/real-app/behaviour.test.mjs
+      - name: Browser for the design tools
+        working-directory: ${{ runner.temp }}/sample/real-app
+        run: npx playwright install --with-deps chromium
+      - name: Design tools in a real browser
+        run: SHIPYARD_TEST_APP_DIR="$RUNNER_TEMP/sample/real-app" node --test tests/design-capture-browser.test.mjs tests/design-render-browser.test.mjs
+
+  # The audience includes Windows beginners and there is Windows-only code (scripts/lib/run.mjs, path handling in the
+  # guard). macOS runs too, but GitHub is sometimes hours short of Macs, so main does not wait for it.
   other-os:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+        # A release does not wait for a free Mac: the same commit ran there in its pull request.
+        exclude:
+          - os: ${{ github.workflow == 'Release' && 'macos-latest' || 'none' }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
       - name: Git identity for the tests

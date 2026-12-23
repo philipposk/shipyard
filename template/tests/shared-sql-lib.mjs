@@ -1,7 +1,7 @@
 // Checks the SQL in supabase/migrations for the two rules that make an app safe to move into its own schema inside
 // a Supabase project shared with other apps (Shipyard "shared" mode):
 //   1. every object is written with its schema (`public.items`), so swapping `public.` for the app's schema catches all of it;
-//   2. the only trigger on auth.users is the one in 0001_profiles.sql, between the shipyard:auth-trigger markers
+//   2. the only trigger on auth.users (triggers on the app's own tables are fine) is the one in 0001_profiles.sql, between the shipyard:auth-trigger markers
 //      (shared mode drops that block: a trigger on auth.users would run for every app's sign-ups).
 // It is a plain-text check, not a SQL parser, so it errs on the side of complaining: if it flags something you did on
 // purpose, make the SQL explicit rather than loosening the check.
@@ -65,10 +65,11 @@ export function lintSql(sqlWithComments, { allowAuthTrigger = false } = {}) {
   // Triggers on auth.users are only allowed inside the markers of the template's own migration.
   const outside = stripComments(dropMarkerBlocks(sqlWithComments)).replace(/\s+/g, ' ');
   const inside = stripComments(sqlWithComments).replace(/\s+/g, ' ');
-  if (/\bcreate\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger\b/i.test(outside)) problems.push('a trigger is created outside the auth-trigger markers');
-  if (/\b(?:alter|drop)\s+trigger\b/i.test(outside) || /\bdrop\s+trigger\b[^;]*\bon\s+"?auth"?\s*\./i.test(outside)) problems.push('a trigger is changed or dropped outside the auth-trigger markers');
+  const ON_AUTH = String.raw`\b[^;]*?\bon\s+(?:only\s+)?"?auth"?\s*\.`;
+  if (new RegExp(String.raw`\bcreate\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger${ON_AUTH}`, 'i').test(outside)) problems.push('a trigger on auth.users is created outside the auth-trigger markers');
+  if (new RegExp(String.raw`\b(?:alter|drop)\s+trigger${ON_AUTH}`, 'i').test(outside)) problems.push('a trigger on auth.users is changed or dropped outside the auth-trigger markers');
   if (/\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?"?auth"?\s*\./i.test(inside)) problems.push('alters a table in the auth schema');
-  if (!allowAuthTrigger && /\bcreate\s+(?:or\s+replace\s+)?trigger\b/i.test(inside)) problems.push('this file may not create any trigger');
+  if (!allowAuthTrigger && new RegExp(String.raw`\bcreate\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger${ON_AUTH}`, 'i').test(inside)) problems.push('this file may not create a trigger on auth.users');
 
   const sql = inside; // comments gone, whitespace collapsed
   const check = (re, what, group = 1) => {
