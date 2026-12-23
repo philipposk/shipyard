@@ -648,6 +648,8 @@ const WALK_MS = 1500;
  * Too much to look through counts as yes. `only`: the file names the command would open ([] = all), `skip`: the ones it leaves out.
  */
 export function keysBelow(root, { only = [], skip = [], skipDirs = [] } = {}, home = null) {
+  // The whole disk: the home folder is in there somewhere, also on Windows, where `/` is not written as its parent.
+  if (/^(?:[A-Za-z]:)?\/*$/.test(root)) return true;
   if (home && (root === home || aboveHome(root, home))) return true;
   const hit = (dir, name) => (isSensitiveName(name) || isTokenFile(`${dir}/${name}`)) && (only.length === 0 || only.some((g) => matchesGlob(name, g))) && !skip.some((g) => matchesGlob(name, g));
   try {

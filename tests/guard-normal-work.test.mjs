@@ -128,7 +128,7 @@ const DENY = [
   'ls .env.local | xargs head',
   'cd nowhere; grep -rn KEY .',
   '(cd src) && grep -rn KEY ../' + path.basename(APP),
-  `grep -rn KEY ${path.dirname(ENV.SHIPYARD_HOME)} --exclude='.env*'`,
+  `grep -rn KEY ${path.dirname(ENV.SHIPYARD_HOME).replaceAll('\\', '/')} --exclude='.env*'`,
   "python3 - <<'EOF'\nimport os\nprint(os.environ)\nEOF",
   "node - <<'EOF'\nconsole.log(process.env)\nEOF",
   "sudo -s <<'EOF'\nprintenv\nEOF",
