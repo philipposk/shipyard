@@ -38,7 +38,7 @@ export async function check(ctx) {
   // Relative path on purpose: see the secrets check (a symlinked folder would otherwise make the script do nothing).
   const script = path.join('scripts', 'design-check.mjs');
   const hasScript = await stat(path.join(ctx.appDir, script)).then(() => true, () => false);
-  if (!hasScript) return skip(name, 'this app has no scripts/design-check.mjs (it was made with an older Shipyard; copy it from the template)');
+  if (!hasScript) return skip(name, 'this app has no scripts/design-check.mjs (it was made with an older Shipyard; bring it up to date with update-app.mjs)');
 
   if (await hasStarterIcons(ctx.appDir)) {
     return failed(name, 'the app still has the starter icon and share picture', [

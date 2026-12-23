@@ -18,6 +18,19 @@ if (cursor.version !== claude.version) problems.push(`versions differ: claude=${
 const tag = (process.env.TAG || '').replace(/^v/, '');
 if (tag && tag !== claude.version) problems.push(`tag v${tag} does not match plugin version ${claude.version}`);
 
+// A release names its changes, and later updates of apps need to know its files (scripts/update/history.br).
+const changelog = existsSync(path.join(ROOT, 'CHANGELOG.md')) ? readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8') : '';
+if (changelog && !/^## Not released yet/m.test(changelog)) {
+  if (!changelog.includes(`## What changed in ${claude.version}\n`)) problems.push(`CHANGELOG.md has no "What changed in ${claude.version}" section`);
+  const { loadHistory, currentFiles, HISTORY_FILE } = await import('./update/history.mjs');
+  if (existsSync(HISTORY_FILE) && !process.env.SHIPYARD_ROOT) {
+    const history = await loadHistory();
+    const files = history.versions[claude.version] ?? {};
+    const now = await currentFiles();
+    if (Object.keys(files).length !== now.size || [...now].some(([rel, text]) => history.texts[files[rel]] !== text)) problems.push(`scripts/update/history.br does not hold the files of ${claude.version}: run node scripts/update/make-history.mjs`);
+  }
+}
+
 const skillsDir = path.join(ROOT, 'skills');
 const skills = readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory() && !/^[._]/.test(d.name));
 if (skills.length === 0) problems.push('skills/ has no skill folders');

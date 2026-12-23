@@ -57,6 +57,7 @@ All are in `${CLAUDE_PLUGIN_ROOT}/scripts/`, run with `node`:
 - `ops-status.mjs <appDir> [--json]` shows what is set up and what the last health run said.
 - `backup-export.mjs <appDir> [--json]` saves the accounts and every table to a private folder on the student's computer.
 - `backup-restore.mjs <appDir> [--dry-run]` loads a backup again (read `references/backups.md` first).
+- `update-app.mjs <appDir>` brings an app made with an older Shipyard up to date. Follow `references/update-app.md`.
 - `add-module.mjs <appDir> errors` adds only the error log (use `--dry-run` first if unsure).
 
 ## After any change to the app

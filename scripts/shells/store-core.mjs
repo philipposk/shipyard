@@ -333,6 +333,6 @@ export async function storeCheck(opts, deps = {}) {
   const deleteRoute = await exists(path.join(appDir, 'src', 'app', 'api', 'account', 'delete', 'route.ts'));
   checks.push(deleteRoute
     ? ok('account-deletion', 'People can delete their account inside the app (both stores require it).')
-    : fail('account-deletion', 'The web app has no account deletion route (src/app/api/account/delete/route.ts). Apple and Google require in-app account deletion.', `Update the app to the newest template, or ask ${agentName()} to add "Delete my account" to Settings.`));
+    : fail('account-deletion', 'The web app has no account deletion route (src/app/api/account/delete/route.ts). Apple and Google require in-app account deletion.', `Bring the app up to date (node update-app.mjs <app folder>), or ask ${agentName()} to add "Delete my account" to Settings.`));
   return { ok: !checks.some((c) => c.status === 'fail'), skipped: false, kinds, checks };
 }

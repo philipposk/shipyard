@@ -6,6 +6,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runCli, isMain, resolveAppDir, APP_CONFIG_FILE, SLUG_RE } from './provision/common.mjs';
+import { isOlder } from './shells/versions.mjs';
+import { PLUGIN_ROOT } from './lib/paths.mjs';
 import * as log from './lib/log.mjs';
 
 const HELP = `
@@ -19,7 +21,7 @@ Usage:
   damaged    .shipyard-app.json is here but broken. Do not treat it as a general app.
 `;
 
-/** @returns {Promise<{ kind: 'shipyard' | 'general' | 'damaged', slug?: string }>} */
+/** @returns {Promise<{ kind: 'shipyard' | 'general' | 'damaged', slug?: string, madeWith?: string }>} */
 export async function classifyApp(appDir) {
   const file = path.join(appDir, APP_CONFIG_FILE);
   let text;
@@ -32,7 +34,8 @@ export async function classifyApp(appDir) {
   try {
     const config = JSON.parse(text.replace(/^\uFEFF/, ''));
     if (config && typeof config.slug === 'string' && SLUG_RE.test(config.slug)) {
-      return { kind: 'shipyard', slug: config.slug };
+      const madeWith = config.templateVersion ?? config.pluginVersion;
+      return { kind: 'shipyard', slug: config.slug, ...(madeWith ? { madeWith } : {}) };
     }
   } catch {
     return { kind: 'damaged' };
@@ -51,7 +54,10 @@ export async function main(args) {
   if (found.kind === 'shipyard') log.ok(`shipyard. This folder was made by Shipyard (${found.slug}). Continue with this skill.`);
   else if (found.kind === 'general') log.info(SAY.general);
   else log.fail(SAY.damaged);
-  return { ok: found.kind !== 'damaged', kind: found.kind, ...(found.slug ? { slug: found.slug } : {}) };
+  const { version } = JSON.parse(await readFile(path.join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
+  const behind = isOlder(found.madeWith, version);
+  if (behind) log.info(`Its files are from Shipyard ${found.madeWith}; this is ${version}. When the work at hand is done, offer to bring it up to date (fixes for safety, sign-in and payments): node update-app.mjs <app-folder> --dry-run`);
+  return { ok: found.kind !== 'damaged', kind: found.kind, ...(found.slug ? { slug: found.slug } : {}), ...(behind ? { behind: { from: found.madeWith, to: version } } : {}) };
 }
 
 if (isMain(import.meta.url)) {

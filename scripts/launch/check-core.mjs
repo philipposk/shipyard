@@ -302,7 +302,7 @@ export async function launchCheck(opts, deps = {}) {
   await add('account-deletion', 'People can delete their own account', async () => {
     return (await exists(path.join(appDir, 'src', 'app', 'api', 'account', 'delete', 'route.ts')))
       ? R('ok', 'Account deletion is in the app.')
-      : R('fail', 'The app has no account deletion (src/app/api/account/delete/route.ts).', 'Update the app to the newest template.');
+      : R('fail', 'The app has no account deletion (src/app/api/account/delete/route.ts).', 'Bring the app up to date: node update-app.mjs <app folder>');
   });
   if ((await exists(path.join(appDir, 'mobile'))) || (await exists(path.join(appDir, 'desktop')))) {
     await add('store-apps', 'The phone and desktop apps pass the store check', async () => {

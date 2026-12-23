@@ -53,7 +53,7 @@ export async function main(args, deps = {}) {
   const plan = await planAddModule({ appDir, name: args._[1], forceFiles: args['force-file'] }, { modulesDir });
 
   if (plan.alreadyAdded) {
-    log.ok(`The "${plan.module}" module is already in this app. Nothing changed.`);
+    log.ok(`The "${plan.module}" module is already in this app. Nothing changed. To get its newest version: node update-app.mjs <app folder>`);
     return { ...publicPlan(plan, { dryRun: args['dry-run'] }), changed: false };
   }
 
