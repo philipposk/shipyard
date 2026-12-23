@@ -35,6 +35,8 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 - Video: a second video no longer replaces the first, each has its own captions, and a render without internet says so instead of blaming memory.
 - Ideas: an idea saved while others are being sent is kept, and none is filed twice.
 - Sketches warn when something does not fit, and moving sketches are sharp.
+- `stickman-shorts`: more owner rules (17-18 Dec): free picture and clip routes and no bought credits, frame-check every AI clip, upbeat intro songs with loop stings, no digital silence between voice pieces, cutting the teaser off old videos with a 3-part check, one queue for a shared free voice quota, check your own fixes, long jobs as background agents.
+- `stickman-shorts`: new "owner's standing rules" section (one playable link instead of instructions, looping shorts with no next-episode teaser, native second-language take, one voice per character, physics, samples first, keep every version). Steps 2 and 9 follow it.
 - `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.
 - Setup follows today's Supabase and Stripe pages: which button makes a Supabase token Shipyard can use, sandboxes instead of the old test switch, and a live Stripe key that is shown only once. A refused Supabase token now says which permission is missing.
 - A first version can be made and looked at on your own computer before you have any account: the public pages open without a database.
