@@ -36,6 +36,14 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 - Ideas: an idea saved while others are being sent is kept, and none is filed twice.
 - Sketches warn when something does not fit, and moving sketches are sharp.
 - `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.
+- Setup follows today's Supabase and Stripe pages: which button makes a Supabase token Shipyard can use, sandboxes instead of the old test switch, and a live Stripe key that is shown only once. A refused Supabase token now says which permission is missing.
+- A first version can be made and looked at on your own computer before you have any account: the public pages open without a database.
+- A new database goes near your country, and the app's server is placed next to it by itself.
+- `verify` writes the publishing checklist from what it measured (`.shipyard/publication.md`), so nobody fills in a "passed" from memory. The long rules are read only at launch.
+- `new-app` keeps the menu you asked for when it applies your default look, asks once per piece of work before saving to GitHub, and reads the lessons of your earlier apps.
+- `profile.mjs set owner.languages en,el` saves a list, and a setting that does not exist is refused.
+- AI crawlers are let in by default everywhere; the advice no longer contradicts itself.
+- The rules file inside every app is shorter: sign-up, account deletion, legal pages and add-ons moved to `docs/LAUNCH-RULES.md`. `next dev` no longer writes its own block into it.
 
 ## What changed in 0.11.0
 

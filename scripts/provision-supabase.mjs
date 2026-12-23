@@ -17,7 +17,7 @@ Usage:
   --schema   the app's space inside that project (default app_<app name>, for example app_recipe_box)
   --dry-run  with --shared: look at the project and show what would change, change nothing
   --accept-changes  with --shared: an earlier run stopped because the project had changed, and you know why: go on
-  --region   where a new project's database lives (default eu-central-1; pick one near your users)
+  --region   where a new project's database lives (default: near the country in your profile, eu-central-1 when there is none)
   --url      only add the app's real web address to the sign-in settings (used after deploying)
   --json     print the result as JSON
   --help     show this text

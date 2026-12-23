@@ -11,6 +11,7 @@ import { getSecret as realGetSecret } from '../lib/secrets.mjs';
 import { run as realRun } from '../lib/run.mjs';
 import * as realProfile from '../lib/profile.mjs';
 import * as log from '../lib/log.mjs';
+import { setAppRegion } from '../lib/regions.mjs';
 import { APP_CONFIG_FILE, ProvisionError, readAppConfig, updateAppConfig } from './common.mjs';
 import { updateEnvFile } from './envfile.mjs';
 import {
@@ -355,6 +356,7 @@ export async function provisionShared(opts, deps = {}) {
   log.ok('Keys saved in .env.local (this file never goes to GitHub).');
   const env = Array.isArray(config.env) && !config.env.includes(SCHEMA_ENV_NAME) ? { env: [...config.env, SCHEMA_ENV_NAME] } : {};
   await updateAppConfig(appDir, { supabaseRef: ref, schema, shared: true, ...(project?.region ? { supabaseRegion: project.region } : {}), ...env });
+  if (await setAppRegion(appDir, project?.region)) log.ok(`vercel.json now runs the server next to the database (${project.region}).`);
   const status = app?.status === 'live' ? 'live' : 'provisioned';
   await profileApi.upsertApp({ slug, supabaseRef: ref, schema, shared: true, status, step: 'supabase' });
 

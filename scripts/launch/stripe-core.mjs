@@ -43,8 +43,8 @@ export function pickKey({ live, secrets }) {
   const key = secrets.get(name);
   if (!key) {
     throw new ProvisionError(live
-      ? 'STRIPE_LIVE_SECRET_KEY is not in your Shipyard keys file. Stripe dashboard with Test mode OFF > Developers > API keys > Secret key (starts with sk_live_). Paste it into the keys file yourself, never into the chat.'
-      : 'STRIPE_SECRET_KEY is not in your Shipyard keys file. Stripe dashboard in Test mode > Developers > API keys > Secret key (starts with sk_test_). Paste it into the keys file yourself, never into the chat.');
+      ? 'STRIPE_LIVE_SECRET_KEY is not in your Shipyard keys file. Stripe dashboard, live mode (no sandbox open) > API keys > Create secret key (starts with sk_live_ or rk_live_, shown only once). Paste it into the keys file yourself, never into the chat.'
+      : 'STRIPE_SECRET_KEY is not in your Shipyard keys file. Stripe dashboard > account name > Sandboxes > open one > API keys > Secret key (starts with sk_test_). Paste it into the keys file yourself, never into the chat.');
   }
   const prefixes = live ? LIVE_PREFIXES : TEST_PREFIXES;
   if (!prefixes.some((p) => key.startsWith(p))) {
@@ -54,7 +54,7 @@ export function pickKey({ live, secrets }) {
       throw new ProvisionError('STRIPE_SECRET_KEY holds a live key (real money). Test mode only accepts a test key (sk_test_). Put the live key in STRIPE_LIVE_SECRET_KEY and a test key here. Nothing was sent to Stripe.', { reason: 'wrong-key-mode' });
     }
     if (live && looksTest) {
-      throw new ProvisionError('STRIPE_LIVE_SECRET_KEY holds a test key. Live mode needs the live key (sk_live_, from the Stripe dashboard with Test mode switched off). Nothing was sent to Stripe.', { reason: 'wrong-key-mode' });
+      throw new ProvisionError('STRIPE_LIVE_SECRET_KEY holds a test key. Live mode needs the live key (sk_live_ or rk_live_, from the Stripe dashboard in live mode, no sandbox open). Nothing was sent to Stripe.', { reason: 'wrong-key-mode' });
     }
     throw new ProvisionError(`${name} does not look like a Stripe secret key (it should start with ${prefixes[0]}). Copy it again from the Stripe dashboard. Nothing was sent to Stripe.`, { reason: 'wrong-key-mode' });
   }
@@ -409,7 +409,7 @@ export async function stripeSetup(opts, deps = {}) {
   const manualWarnings = [];
   if (pk) await push('NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', pk);
   else if (live) {
-    const m = `${pkName} is not in your keys file, so production still has the test publishable key (pk_test_) next to your live secret key. Add ${pkName} to your keys file (Stripe dashboard with Test mode off > Developers > API keys > Publishable key) and run this again.`;
+    const m = `${pkName} is not in your keys file, so production still has the test publishable key (pk_test_) next to your live secret key. Add ${pkName} to your keys file (Stripe dashboard, live mode > API keys > Publishable key) and run this again.`;
     log.warn(m);
     manualWarnings.push(m);
   } else {
@@ -440,7 +440,7 @@ export async function stripeSetup(opts, deps = {}) {
 
   const manual = [
     ...manualWarnings,
-    `In the Stripe dashboard (${live ? 'with Test mode off' : 'in Test mode'}) go to Settings > Business > Public details and add your Terms link: ${appUrl}/terms . The "I agree" box at checkout needs it, and checkout shows a message until it is there.`,
+    `In the Stripe dashboard (${live ? 'live mode' : 'inside your sandbox'}) go to Settings > Business > Public details and add your Terms link: ${appUrl}/terms . The "I agree" box at checkout needs it, and checkout shows a message until it is there.`,
   ];
   if (live) {
     manual.push('Do a real purchase of your cheapest plan with your own card, check the plan shows in Settings > Billing, then refund it in the Stripe dashboard (Payments, open it, Refund). Then run launch-check.mjs --live.');

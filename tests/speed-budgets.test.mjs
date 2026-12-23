@@ -11,7 +11,7 @@ const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
 
 test('template vercel.json pins functions to fra1 (next to the default eu-central-1 database)', () => {
   assert.deepEqual(JSON.parse(read('template/vercel.json')).regions, ['fra1']);
-  assert.match(read('scripts/provision-supabase.mjs'), /default eu-central-1/);
+  assert.match(read('scripts/provision-supabase.mjs'), /eu-central-1 when there is none/);
 });
 
 test('the review skill measures every main screen with the speed reference', () => {

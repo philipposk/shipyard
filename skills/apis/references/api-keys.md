@@ -17,7 +17,7 @@ All keys live in `~/.shipyard/secrets.env` on the student's computer (one `NAME=
 | SerpAPI | `SERPAPI_API_KEY` | serpapi.com > Your Account | `GET /account.json` (free) |
 | Upstash Redis | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | console.upstash.com > database > REST API | `PING` (1 command) |
 | Resend | `RESEND_API_KEY` | resend.com > API Keys (full access, stays on the computer) | `GET /domains` |
-| Stripe | `STRIPE_SECRET_KEY` (test), `STRIPE_LIVE_*` | dashboard.stripe.com > Developers > API keys | `GET /v1/balance` |
+| Stripe | `STRIPE_SECRET_KEY` (test), `STRIPE_LIVE_*` | dashboard.stripe.com/apikeys (test keys: inside a sandbox; a live secret key is shown once) | `GET /v1/balance` |
 
 Rules per key:
 - Resend: apps never get this one; `/shipyard:launch` makes each app a sending-only key.

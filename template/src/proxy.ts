@@ -124,6 +124,8 @@ export async function proxy(req: NextRequest) {
   if (matchesPrefix(pathname, "/api/health")) return NextResponse.next();
 
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    // On your own computer the public pages can be looked at before the database exists.
+    if (process.env.NODE_ENV === "development" && isPublic(pathname) && !pathname.startsWith("/api/")) return NextResponse.next();
     // API callers read JSON, so they get JSON here too.
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "Service temporarily unavailable" }, { status: 503 });

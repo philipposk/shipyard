@@ -4,7 +4,7 @@ Test mode moves no real money. Everything is built and checked there first.
 
 ## 1. Pre-checks
 
-- A Stripe account in Test mode, with `STRIPE_SECRET_KEY` (starts `sk_test_`) and `STRIPE_PUBLISHABLE_KEY` in the keys file (setup step, `accounts.md`). Check with `secrets-check.mjs --live`.
+- A Stripe account with a sandbox (account name, Sandboxes), with `STRIPE_SECRET_KEY` (starts `sk_test_`) and `STRIPE_PUBLISHABLE_KEY` in the keys file (setup step, `accounts.md`). Check with `secrets-check.mjs --live`.
 - Privacy and terms pages made (`legal.md`), after the billing module is added: they must mention Stripe, subscriptions and the 14-day right to withdraw. Payments also need a phone number for customers (`company.phone`; the answer "none" is allowed).
 - Merchant of record option: explain once, then ask. With Stripe, the student is the seller: they handle VAT, invoices and refunds themselves. A merchant of record (Paddle, Lemon Squeezy, Polar, or Stripe's managed payments) is the seller and handles VAT and invoices for about 3.5% to 5% plus fees. Choose one if they sell worldwide to consumers and do not want the tax work. This skill's billing module uses plain Stripe; if they choose a merchant of record, say that part is not built yet and stop at the pricing decision.
 - iOS caveat: Apple requires its own in-app purchase for digital subscriptions inside an iOS app in most regions. Selling through the website and phone browser is fine; selling inside the store app is not. See `stores.md`.

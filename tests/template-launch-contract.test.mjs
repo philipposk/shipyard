@@ -170,7 +170,9 @@ test('.env.example and AGENTS.md carry the new settings and rules (and the old r
   const env = await read('.env.example');
   assert.match(env, /^NEXT_PUBLIC_SIGNUP_MODE=starter$/m);
   assert.match(env, /^NEXT_PUBLIC_CONTACT_EMAIL=$/m);
-  const agents = await read('AGENTS.md');
+  // The long rules live in docs/LAUNCH-RULES.md, and AGENTS.md (read at every start) points there.
+  assert.match(await read('AGENTS.md'), /Read `docs\/LAUNCH-RULES\.md` before touching sign-up/);
+  const agents = `${await read('AGENTS.md')}\n${await read('docs/LAUNCH-RULES.md')}`;
   for (const re of [/NEXT_PUBLIC_SIGNUP_MODE/, /`starter`/, /`verified`/, /Account deletion/, /PRE_DELETE_HOOKS/, /legal-generate/, /legal-content\.ts/, /\/admin\/health/, /HEALTH_CHECKS/, /NEXT_PUBLIC_CONTACT_EMAIL/, /on delete cascade/, /Starter-mode emails are not verified/]) {
     assert.match(agents, re, String(re));
   }

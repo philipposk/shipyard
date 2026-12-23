@@ -7,9 +7,9 @@ test('all publication entry points require the framework-independent gate before
   for (const name of ['new-app', 'launch', 'review']) {
     const text = read(`skills/${name}/SKILL.md`);
     assert.match(text, /^---\nname: /);
-    assert.match(text, /## Mandatory publication gate \(every framework\)/);
+    assert.match(text, /## Publishing gate \(every framework\)/);
     assert.ok(text.indexOf('publication-gate.md') < text.indexOf('## First:'), name);
-    for (const required of ['Vite', 'review-only', 'PASS, FAIL, PENDING or N/A', 'real production address'])
+    for (const required of ['Vite', 'review-only', 'verify.mjs', 'Never fill in a PASS by hand', 'real production address'])
       assert.ok(text.toLowerCase().includes(required.toLowerCase()), `${name}: ${required}`);
   }
 });
@@ -32,10 +32,8 @@ test('gate defines concrete evidence, privacy boundaries and full applicable rel
 test('private and internal apps cannot skip the gate; only inapplicable discovery is N/A', () => {
   for (const name of ['new-app', 'launch', 'review']) {
     const text = read(`skills/${name}/SKILL.md`);
-    assert.match(text, /reviewing any app, including private and internal apps/);
-    assert.match(text, /Discovery checks apply only to public routes/);
-    assert.match(text, /private apps still require.*authentication, authorization and intentional noindex/);
-    assert.match(text, /N\/A with reasons/);
+    assert.match(text, /applies to every app, including private and internal apps/);
+    assert.match(text, /in every review/);
     assert.doesNotMatch(text, /whenever building, publishing, or reviewing an app that is public/);
   }
   const gate = read('skills/launch/references/publication-gate.md');

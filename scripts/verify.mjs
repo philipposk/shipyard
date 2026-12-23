@@ -12,6 +12,7 @@ import { parseEnv } from './lib/secrets.mjs';
 import { getApp, upsertApp } from './lib/profile.mjs';
 import { CHECK_NAMES, OPTIONAL_CHECKS, loadCheck } from './verify/index.mjs';
 import { formatReport, summarizeForProfile, tally } from './verify/format.mjs';
+import { publicationTable } from './verify/publication.mjs';
 import { readAppFile, makeRedactor } from './verify/util.mjs';
 
 const HELP = `Usage: node verify.mjs <appDir> [--url <address>] [--only <checks>] [--allow-test-users] [--json]
@@ -32,7 +33,8 @@ other's data, nothing leaks keys, and the home page looks right on a phone.
   --help          show this text
 
 Checks that need a web address are skipped when there is none.
-The result is saved to <appDir>/.shipyard/verify.json.
+The result is saved to <appDir>/.shipyard/verify.json. A full run also writes the publishing
+checklist, filled in from what it measured: <appDir>/.shipyard/publication.md.
 Exit code: 0 = all good, 1 = a check failed or nothing could be verified
 (no check ran, or a check you asked for with --only was skipped), 2 = wrong usage.`;
 
@@ -169,6 +171,7 @@ export async function main(argv) {
   try {
     await mkdir(path.join(appDir, '.shipyard'), { recursive: true });
     await writeFile(path.join(appDir, '.shipyard', full ? 'verify.json' : 'verify-partial.json'), `${JSON.stringify(result, null, 2)}\n`);
+    if (full) await writeFile(path.join(appDir, '.shipyard', 'publication.md'), publicationTable(result));
   } catch {
     if (!args.json) log.warn('Could not save .shipyard/verify.json in the app folder.');
   }
@@ -188,6 +191,7 @@ export async function main(argv) {
       if (line.kind === 'blank') process.stdout.write('\n');
       else log[line.kind](line.text);
     }
+    if (full) log.info('Publishing checklist: .shipyard/publication.md');
   }
   return result.ok ? 0 : 1;
 }

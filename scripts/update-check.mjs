@@ -80,6 +80,10 @@ export async function checkForUpdate({ env = process.env, now = Date.now(), root
 }
 
 if (isMainModule(import.meta.url)) {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    process.stdout.write('Usage: node update-check.mjs\nOnce a day, says in one line when a newer Shipyard is out. Prints nothing otherwise. SHIPYARD_NO_UPDATE_CHECK=1 turns it off.\n');
+    process.exit(0);
+  }
   const line = await checkForUpdate();
   // systemMessage is shown to the person; Claude Code ignores unknown or empty output.
   if (line) process.stdout.write(JSON.stringify({ systemMessage: line }) + '\n');

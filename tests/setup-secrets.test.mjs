@@ -92,7 +92,7 @@ test('check offline: missing required key exits 1 and points to the hint', async
   const r = run('secrets-check.mjs');
   assert.equal(r.status, 1);
   assert.match(r.stdout, /✗ SUPABASE_ACCESS_TOKEN: missing/);
-  assert.match(r.stdout, /Access Tokens/);
+  assert.match(r.stdout, /account\/tokens > Create legacy token/);
   assert.match(r.stdout, /- OPENAI_API_KEY: not set \(optional\)/);
 });
 
