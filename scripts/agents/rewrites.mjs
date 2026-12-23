@@ -332,10 +332,4 @@ export const REWRITES = [
     find: 'Never open or print the backup files in the chat, `manifest.json` included. The secrets guard blocks reading anything under `~/.shipyard/backups/` (reading, searching, `cat`, `jq`, `node -e`); listing folder names with `ls` and deleting old ones with `rm` still work, and the script prints the row counts itself.',
     replace: 'Never read, search or print anything under `~/.shipyard/backups/` (no `cat`, `jq`, `node -e`), `manifest.json` included; `ls` and `rm` are fine, and the script prints the row counts itself. The Shipyard guard blocks these when it is on.',
   },
-  {
-    id: 'B2',
-    file: 'ops/references/backups.md',
-    find: '2. Claude never opens the backup files, because they hold users\' personal data and the guard blocks it. Instead Claude writes a small script',
-    replace: '2. You never open the backup files, because they hold users\' personal data and the guard blocks it. Instead you write a small script',
-  },
 ];

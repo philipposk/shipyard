@@ -47,14 +47,15 @@ function fakeDb(tables, { pkOf = {}, failOn, migrations = ['0001_profiles.sql', 
         if (err) throw err;
       }
       if (query.includes('information_schema.tables')) return Object.keys(tables).map((table_name) => ({ table_name }));
+      if (query.includes('storage.buckets')) return [];
       if (query.includes('_shipyard_migrations')) return migrations.map((name) => ({ name }));
       let m = /count\(\*\)::int as n from (?:public\."([^"]+)"|auth\.users)/.exec(query);
-      if (m) return [{ n: (m[1] ? tables[m[1]] : tables.__auth).length }];
+      if (m) return [{ n: (m[1] ? tables[m[1]] : (tables.__auth ?? [])).length }];
       m = /i\.indrelid = 'public\."([^"]+)"'::regclass/.exec(query);
       if (m) return (pkOf[m[1]] ?? []).map((col) => ({ col }));
       m = /from (public\."([^"]+)"|auth\.users)(?: order by (.+?))? limit (\d+) offset (\d+)\) t/.exec(query);
       if (m) {
-        const rows = m[2] ? tables[m[2]] : tables.__auth;
+        const rows = m[2] ? tables[m[2]] : (tables.__auth ?? []);
         return [{ rows: rows.slice(Number(m[5]), Number(m[5]) + Number(m[4])) }];
       }
       throw new Error(`unexpected SQL: ${query}`);
@@ -63,7 +64,7 @@ function fakeDb(tables, { pkOf = {}, failOn, migrations = ['0001_profiles.sql', 
   return { api, queries };
 }
 const rowsOf = (count, extra = {}) => Array.from({ length: count }, (_, i) => ({ id: `id-${i}`, title: `Row ${i}`, ...extra }));
-const exportIt = (app, db, opts = {}, deps = {}) => B.exportBackup({ appDir: app.dir, ...opts }, { api: db.api, getSecret: async () => TOKEN, homeDir: sandbox.home, ...deps });
+const exportIt = (app, db, opts = {}, deps = {}) => B.exportBackup({ appDir: app.dir, includeAuth: false, ...opts }, { api: db.api, getSecret: async () => TOKEN, homeDir: sandbox.home, ...deps });
 const readJson = async (folder, file) => JSON.parse(await readFile(path.join(folder, file), 'utf8'));
 
 test('exports every table on the privacy list, plus profiles: files, manifest, row counts', async () => {
@@ -274,12 +275,12 @@ test('no Supabase project yet, or no access token: plain messages, nothing writt
   );
 });
 
-test('--include-auth also saves the sign-in list (ids and emails, never passwords)', async () => {
+test('the sign-in list is saved (ids and emails, never passwords), unless --no-auth', async () => {
   const app = await makeApp();
   const db = fakeDb({ profiles: rowsOf(1), items: rowsOf(1), __auth: [{ id: 'u1', email: 'a@example.com' }] });
   const without = await exportIt(app, db);
   assert.ok(!(await readdir(without.folder)).includes('auth_users.json'));
-  const r = await exportIt(app, db, { includeAuth: true });
+  const r = await exportIt(app, db, { includeAuth: undefined });
   assert.deepEqual(await readJson(r.folder, 'auth_users.json'), [{ id: 'u1', email: 'a@example.com' }]);
   const q = db.queries.find((x) => x.query.includes('json_agg') && x.query.includes('auth.users'));
   assert.ok(q);
@@ -321,7 +322,8 @@ test('the result tells how to restore, that the files are private, and about Sup
   assert.match(text, /restore/i);
   assert.match(text, /personal data/);
   assert.match(text, /Supabase Pro has automatic daily backups/);
-  assert.match(text, /include-auth/);
+  assert.match(text, /NOT a full backup.*--no-auth/);
+  assert.match((await exportIt(app, fakeDb({ profiles: rowsOf(1), items: rowsOf(1) }), { includeAuth: undefined })).restore.join('\n'), /backup-restore\.mjs/);
 });
 
 test('rows with odd content (quotes, newlines, unicode) survive the trip', async () => {
@@ -343,7 +345,7 @@ test('cleanup of the temp folders', async () => {
 test('the restore steps say Claude does not open the files, and the sign-in list wording matches what is saved', () => {
   const plain = B.restoreSteps('/home/me/.shipyard/backups/app/t', false).join('\n');
   assert.match(plain, /does not open the files/);
-  assert.match(plain, /without printing any row/);
+  assert.match(plain, /prints only numbers, never a row/);
   assert.ok(!/write the inserts|from the JSON file/i.test(plain));
   const withAuth = B.restoreSteps('/home/me/.shipyard/backups/app/t', true).join('\n');
   assert.match(withAuth, /ids, emails, sign-up dates/);
@@ -382,7 +384,7 @@ test('shared project: the backup reads the app\'s own schema and never the publi
   assert.deepEqual(await readJson(r.folder, 'profiles.json'), rowsOf(2));
   for (const q of queries) {
     assert.ok(!/\bpublic\b/i.test(q), `a query names public: ${q.slice(0, 100)}`);
-    assert.ok(q.includes('app_bk') || q.includes('auth.users'), q.slice(0, 100));
+    assert.ok(q.includes('app_bk') || q.includes('auth.users') || q.includes('storage.buckets'), q.slice(0, 100));
   }
   // The login list holds every app's people: only those with a profile here are saved.
   assert.ok(queries.some((q) => /exists \(select 1 from "app_bk"\.profiles p where p\.id = u\.id\)/.test(q)));

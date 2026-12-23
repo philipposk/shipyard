@@ -81,6 +81,21 @@ export function portalResult(configurations) {
 }
 
 /**
+ * People who withdrew from their contract and did not get their money back yet. The law gives 14 days.
+ * @param {readonly { id: string, metadata?: Record<string, string> }[]} subscriptions finished subscriptions
+ * @returns {HealthResult}
+ */
+export function refundsResult(subscriptions) {
+  const open = subscriptions.filter((s) => s.metadata?.withdrawal_requested_at && s.metadata.withdrawal_refund === "open");
+  if (open.length === 0) return { status: "ok", detail: "Nobody is waiting for a refund after withdrawing." };
+  return {
+    status: "fail",
+    detail: `${open.length === 1 ? "1 person" : `${open.length} people`} withdrew and the refund did not go through (${open.map((s) => s.id).join(", ")}). It is due within 14 days.`,
+    fix: "In the Stripe dashboard open each subscription, refund its payment, then change withdrawal_refund to done in its metadata.",
+  };
+}
+
+/**
  * Do the generated terms cover payments? Without the withdrawal section the terms were written before billing was added.
  * @param {readonly { id?: string }[]} termsSections the `terms` list from legal-content.ts
  * @returns {HealthResult}

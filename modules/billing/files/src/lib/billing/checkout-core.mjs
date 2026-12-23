@@ -14,11 +14,25 @@ export function hasLiveSubscription(subscriptions) {
 }
 
 /**
- * A key that is the same for the same person and plan within one 10-minute window, so Stripe returns the same
- * checkout instead of making a second one if the request is sent twice.
+ * A key that is the same when the same request is sent twice (a double click), so Stripe returns one checkout instead of
+ * making two. It changes as soon as the person's newest checkout is another one: Stripe repeats its old answer for the
+ * same key, and someone who bought, withdrew and buys again must not be sent to the finished page.
  */
-export function checkoutIdempotencyKey(userId, planId, now = Date.now()) {
-  return `checkout-${userId}-${planId}-${Math.floor(now / 600_000)}`;
+export function checkoutIdempotencyKey(userId, planId, newestSessionId = "", now = Date.now()) {
+  return `checkout-${userId}-${planId}-${newestSessionId || "first"}-${Math.floor(now / 600_000)}`;
+}
+
+/**
+ * What to do with the payment pages this person already has open: go on with the one for the same plan and price, close the rest.
+ * Two pages that are both paid would be two subscriptions.
+ * @param {readonly any[]} sessions the person's checkout sessions, newest first
+ * @param {{ planId: string, priceId: string, appSlug: string }} wanted
+ * @returns {{ reuse: any | null, expire: any[] }}
+ */
+export function sortOpenCheckouts(sessions, { planId, priceId, appSlug }) {
+  const open = (sessions ?? []).filter((s) => s?.status === "open" && (s.metadata?.shipyard_app ?? appSlug) === appSlug);
+  const reuse = open.find((s) => s.url && s.metadata?.plan_id === planId && s.metadata?.price_id === priceId) ?? null;
+  return { reuse, expire: open.filter((s) => s !== reuse) };
 }
 
 /**
@@ -66,4 +80,35 @@ export function withdrawalRefundCents({ amountPaidCents, periodStartSeconds, per
   if (!Number.isFinite(span) || span <= 0) return amountPaidCents;
   const usedFraction = Math.min(1, Math.max(0, (now / 1000 - periodStartSeconds) / span));
   return Math.min(amountPaidCents, Math.max(0, amountPaidCents - Math.floor(amountPaidCents * usedFraction)));
+}
+
+/**
+ * Shares a refund over the invoices that were paid, newest first, never more than was paid on each.
+ * @param {readonly { id: string, amount_paid?: number }[]} invoices
+ * @param {number} totalCents
+ * @returns {{ id: string, amountCents: number }[]}
+ */
+export function splitRefund(invoices, totalCents) {
+  const out = [];
+  let left = totalCents;
+  for (const invoice of invoices ?? []) {
+    const amountCents = Math.min(left, invoice.amount_paid ?? 0);
+    if (amountCents > 0) out.push({ id: invoice.id, amountCents });
+    left -= amountCents;
+  }
+  return out;
+}
+
+/** The Stripe payment behind an invoice (current versions: a list of payments; older ones: one field). Null when there is none. */
+export function paymentOfInvoice(invoice) {
+  const id = (v) => (typeof v === "string" ? v : v?.id) ?? null;
+  for (const p of invoice?.payments?.data ?? []) {
+    if (p?.status && p.status !== "paid") continue;
+    const intent = id(p?.payment?.payment_intent);
+    if (intent) return { payment_intent: intent };
+    const charge = id(p?.payment?.charge);
+    if (charge) return { charge };
+  }
+  const intent = id(invoice?.payment_intent);
+  return intent ? { payment_intent: intent } : null;
 }

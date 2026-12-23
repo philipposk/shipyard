@@ -11,7 +11,11 @@ import { addRedirects as addAuthRedirects } from '../shells/supabase.mjs';
 import { checkSite } from '../provision/deploy-core.mjs';
 import { domainsAdd, domainsVerify } from './vercel-domains.mjs';
 import { defaultResolvers, checkDns, answeredByVercel } from './dns.mjs';
-import { recordLaunch, sleepMs, isTestAddress } from './common.mjs';
+import { recordLaunch, sleepMs, isTestAddress, appUrlOf } from './common.mjs';
+import { identify } from '../lib/app-identity.mjs';
+import { appRepo, makeGh } from '../ops/common.mjs';
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
 
 // Two-part endings where the registered name has three labels (example.co.uk). Not a full public-suffix list:
 // it only decides whether to also set up "www". --no-www overrides.
@@ -52,7 +56,8 @@ export function isApexDomain(host) {
 /** Records to show when Vercel's own answer could not be read. These are the long-standing Vercel values. */
 export function fallbackRecords(host) {
   if (isApexDomain(host)) return [{ type: 'A', name: '@', value: '76.76.21.21' }];
-  const label = host.split('.').slice(0, -2).join('.');
+  const labels = host.split('.');
+  const label = labels.slice(0, TWO_PART_SUFFIXES.has(labels.slice(-2).join('.')) ? -3 : -2).join('.');
   return [{ type: 'CNAME', name: label, value: 'cname.vercel-dns.com' }];
 }
 
@@ -124,8 +129,11 @@ export async function launchDomain(opts, deps = {}) {
   const hosts = wantWww ? [host, www] : [host];
   const added = [];
   for (const h of hosts) {
-    const r = await add({ cwd: appDir, domain: h, project, scope, run });
-    if (!r.ok) throw new ProvisionError(`Vercel did not accept ${h}. ${r.error}`, { reason: r.needsVerification ? 'needs-verification' : 'vercel', domain: h });
+    // www only sends people to the main address: two copies of a site split the sign-in and confuse search engines.
+    const redirect = h === www && wantWww ? host : undefined;
+    let r = await add({ cwd: appDir, domain: h, project, scope, run, redirect });
+    if (!r.ok && redirect && !r.otherProject && !r.needsVerification) r = await add({ cwd: appDir, domain: h, project, scope, run });
+    if (!r.ok) throw new ProvisionError(`Vercel did not accept ${h}. ${r.error}`, { reason: r.needsVerification ? 'needs-verification' : r.otherProject ? 'other-project' : 'vercel', domain: h });
     added.push({ host: h, already: Boolean(r.already) });
     log.ok(r.already ? `${h} was already added.` : `${h} added.`);
   }
@@ -159,7 +167,7 @@ export async function launchDomain(opts, deps = {}) {
     log.info('Add these records where you bought the domain (its DNS settings):');
     for (const line of formatRecordTable(table)) log.info(line);
     log.info('Name: type it exactly as shown. "@" means the domain itself. Some registrars add the domain name for you, so do not type it twice.');
-    log.info('If the registrar already has an A or CNAME record for the same name, replace it.');
+    log.warn('If there is already an A, AAAA or CNAME record for the same name, something may be running there now: a website you or someone else uses. Ask first. Write down the old values, so you can put them back. Then remove them and add these. The old website stops showing on this domain. Leave MX and TXT records alone: they are for email.');
     log.info('At Cloudflare: set each record to "DNS only" (the grey cloud, not the orange one). The orange cloud hides the address Vercel needs to see.');
     if (usedDefaults) log.warn('These are the standard Vercel values. Vercel\'s project page (Settings > Domains) may show different, project-specific values: those work too.');
     if (conflicts.length > 0) log.warn(`Vercel sees records that clash with these: remove them at your registrar first (${conflicts.length}).`);
@@ -226,11 +234,21 @@ export async function launchDomain(opts, deps = {}) {
   }
   log.ok(`https://${host} opens.`);
 
+  // ---- is it really this app? A domain that still points at another project also answers 200.
+  const appUrl = appUrlOf(config, (profile.apps ?? []).find((a) => a.slug === config.slug));
+  const there = await identify(`https://${host}`, config.slug, { fetch: deps.fetch });
+  const here = there.who === 'same' || !appUrl || appUrl === `https://${host}` ? there : await identify(appUrl, config.slug, { fetch: deps.fetch });
+  if (there.who === 'other' || (there.who !== 'same' && here.who === 'same')) {
+    throw new ProvisionError(`https://${host} opens, but it shows ${there.app ? `another app ("${there.app}")` : 'something else'}, not this app. Nothing was switched over. Look in the Vercel dashboard which project has ${host} (Settings > Domains), remove it there, then run this again.`, { reason: 'other-site', domain: host });
+  }
+  const unproven = there.who !== 'same';
+
   // ---- switch the app over
   const url = `https://${host}`;
   log.step(4, total, 'Telling the app its new address');
   const set = await vercel.envAdd({ cwd: appDir, name: 'NEXT_PUBLIC_SITE_URL', value: url, target: ['production'], scope, run });
   const warnings = [];
+  if (unproven) warnings.push(`I could not prove that https://${host} shows this app (it does not say its name). Open it and look, before you share the address.`);
   if (!set.ok) {
     throw new ProvisionError(`The domain works, but Vercel did not accept the new NEXT_PUBLIC_SITE_URL (${set.error}). Run this again with --check.`, { reason: 'env' });
   }
@@ -252,6 +270,17 @@ export async function launchDomain(opts, deps = {}) {
     authUrls = { ok: false, error: err.message };
     warnings.push(`Supabase was not updated: ${err.message} Run: node provision-supabase.mjs <app-folder> --url ${url}`);
     log.fail(warnings.at(-1));
+  }
+
+  // The health check on GitHub must watch the new address, or an expired domain never raises an alert.
+  if (await stat(path.join(appDir, '.github', 'workflows', 'health.yml')).then(() => true, () => false)) {
+    const repo = await appRepo(run, appDir);
+    const moved = repo.slug ? await makeGh(run, { cwd: appDir, repo: repo.slug }).text(['variable', 'set', 'SITE_URL', '--repo', repo.slug, '--body', url]) : { ok: false, error: repo.reason };
+    if (moved.ok) log.ok('The health check on GitHub now watches the new address.');
+    else {
+      warnings.push(`The health check on GitHub still watches the old address (${moved.error}). Run: node ops-setup.mjs <app-folder> --only health`);
+      log.warn(warnings.at(-1));
+    }
   }
 
   // The www address must send people to the main address, or there are two copies of the site.

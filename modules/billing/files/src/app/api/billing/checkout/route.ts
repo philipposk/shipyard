@@ -6,7 +6,8 @@ import { billingEnabled, getStripe } from "@/lib/billing/stripe";
 import { planById } from "@/lib/billing/plans";
 import { getOrCreateCustomer } from "@/lib/billing/customers";
 import { getPlan, isPaidPlan } from "@/lib/billing/entitlement";
-import { checkoutIdempotencyKey, hasLiveSubscription, isMissingTermsUrlError, termsConsent } from "@/lib/billing/checkout-core.mjs";
+import { isOtherApp } from "@/lib/billing/account.mjs";
+import { checkoutIdempotencyKey, hasLiveSubscription, isMissingTermsUrlError, sortOpenCheckouts, termsConsent } from "@/lib/billing/checkout-core.mjs";
 
 export const runtime = "nodejs";
 
@@ -31,7 +32,9 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
 
   // Never start a second subscription for someone who already pays: they change plan in the customer portal.
-  if (isPaidPlan(await getPlan(user.id))) {
+  const current = await getPlan(user.id).catch(() => null);
+  if (!current) return NextResponse.json({ error: "Could not start the payment. Try again in a minute." }, { status: 503 });
+  if (isPaidPlan(current)) {
     return NextResponse.json({ error: "You already have a paid plan. Use Manage billing to change it.", portal: true }, { status: 409 });
   }
 
@@ -46,9 +49,15 @@ export async function POST(request: Request) {
     // The app's own copy of the subscription is only updated when Stripe's message arrives, which can be seconds late.
     // Ask Stripe itself, so a second click or a second tab can not start a second paying subscription.
     const existing = await stripe.subscriptions.list({ customer, status: "all", limit: 10 });
-    if (hasLiveSubscription(existing.data)) {
+    if (hasLiveSubscription(existing.data.filter((s) => !isOtherApp(s, BRAND.slug)))) {
       return NextResponse.json({ error: "You already have a paid plan. Use Manage billing to change it.", portal: true }, { status: 409 });
     }
+
+    // A payment page that is still open is used again, and any other one is closed: only one of them can be paid.
+    const sessions = await stripe.checkout.sessions.list({ customer, limit: 20 });
+    const { reuse, expire } = sortOpenCheckouts(sessions.data, { planId: plan.id, priceId: price.id, appSlug: BRAND.slug });
+    for (const old of expire) await stripe.checkout.sessions.expire(old.id);
+    if (reuse?.url) return NextResponse.json({ url: reuse.url });
 
     const metadata = { user_id: user.id, plan_id: plan.id, shipyard_app: BRAND.slug };
     const session = await stripe.checkout.sessions.create(
@@ -57,7 +66,7 @@ export async function POST(request: Request) {
         customer,
         line_items: [{ price: price.id, quantity: 1 }],
         client_reference_id: user.id,
-        metadata,
+        metadata: { ...metadata, price_id: price.id },
         subscription_data: { metadata },
         allow_promotion_codes: false,
         // The tick box "I agree to the Terms and ask for the service to start now". The terms promise a refund minus
@@ -66,7 +75,7 @@ export async function POST(request: Request) {
         success_url: `${SITE_URL}/settings/billing?checkout=success`,
         cancel_url: `${SITE_URL}/pricing`,
       },
-      { idempotencyKey: checkoutIdempotencyKey(user.id, plan.id) },
+      { idempotencyKey: checkoutIdempotencyKey(user.id, plan.id, sessions.data[0]?.id) },
     );
     if (!session.url) throw new Error("no url");
     return NextResponse.json({ url: session.url });

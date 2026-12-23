@@ -1,10 +1,11 @@
 import "server-only";
-import { SITE_URL } from "@/lib/constants";
+import { BRAND, SITE_URL } from "@/lib/constants";
+import { isOtherApp } from "./account.mjs";
 import { billingEnabled, getStripe } from "./stripe";
 import { PLANS } from "./plans";
 import { paidPlans } from "./plans-core.mjs";
 import { terms } from "@/lib/legal-content";
-import { keyModeResult, pricesResult, webhookResult, portalResult, termsResult } from "./health-core.mjs";
+import { keyModeResult, pricesResult, webhookResult, portalResult, refundsResult, termsResult } from "./health-core.mjs";
 
 type Result = { status: "ok" | "warn" | "fail" | "skip"; detail: string; fix?: string };
 
@@ -49,6 +50,15 @@ export const billingHealthChecks = [
       withStripe(async (stripe) => {
         const list = await stripe.webhookEndpoints.list({ limit: 100 }, STRIPE_OPTIONS);
         return webhookResult(list.data, `${SITE_URL}/api/billing/webhook`, Boolean(process.env.STRIPE_WEBHOOK_SECRET));
+      }),
+  },
+  {
+    id: "billing-refunds",
+    label: "Payments: refunds after a withdrawal",
+    run: (): Promise<Result> =>
+      withStripe(async (stripe) => {
+        const list = await stripe.subscriptions.list({ status: "canceled", limit: 100, created: { gte: Math.floor(Date.now() / 1000) - 60 * 86_400 } }, STRIPE_OPTIONS);
+        return refundsResult(list.data.filter((s) => !isOtherApp(s, BRAND.slug)));
       }),
   },
   {

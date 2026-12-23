@@ -1,6 +1,6 @@
 {
   "verifiedAt": "2026-10-16",
-  "verifiedNote": "Every privacyUrl and dpaUrl was opened on this date and was the company's own page (OpenAI blocks scripted requests, so those two were opened in a real browser). The transfers flags record only what the company's own page said on that date: sccs = it names standard contractual clauses, dpf = it names the EU-US Data Privacy Framework. Where a page did not say, the flag is false and the generated text says nothing about it. Run this check again before a release.",
+  "verifiedNote": "Every privacyUrl and dpaUrl was opened on this date and was the company's own page (OpenAI blocks scripted requests, so those two were opened in a real browser). The transfers flags record only what the company's own page said on that date: sccs = it names standard contractual clauses, dpf = it names the EU-US Data Privacy Framework. Where a page did not say, the flag is false and the generated text says nothing about it. Run this check again before a release. The AI, voice and search companies after Sentry were added on 2026-12-23 and checked the same way on that day.",
   "services": [
     {
       "id": "supabase",
@@ -89,7 +89,7 @@
       "transfers": { "sccs": false, "dpf": false },
       "role": "independent-controller",
       "flags": { "signIn": true },
-      "detectedBy": { "env": ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "NEXT_PUBLIC_GOOGLE_SIGNIN_ENABLED"], "module": null, "always": false }
+      "detectedBy": { "env": ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "NEXT_PUBLIC_GOOGLE_SIGNIN_ENABLED", "NEXT_PUBLIC_GOOGLE_CLIENT_ID"], "module": null, "always": false }
     },
     {
       "id": "posthog",
@@ -127,7 +127,150 @@
       "transfers": { "sccs": true, "dpf": true },
       "role": "processor",
       "flags": { "errors": true },
-      "detectedBy": { "env": ["SENTRY_DSN", "NEXT_PUBLIC_SENTRY_DSN"], "module": "errors", "always": false }
+      "detectedBy": { "env": ["SENTRY_DSN", "NEXT_PUBLIC_SENTRY_DSN"], "module": null, "always": false }
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "purpose": "Runs the AI features: it reads what you send to them and writes the answer",
+      "dataShared": "The text, files or questions you send to an AI feature",
+      "location": "United States and other countries",
+      "privacyUrl": "https://www.anthropic.com/legal/privacy",
+      "dpaUrl": "https://www.anthropic.com/legal/data-processing-addendum",
+      "transfers": { "sccs": true, "dpf": false },
+      "role": "processor",
+      "flags": { "ai": true },
+      "detectedBy": { "env": ["ANTHROPIC_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "purpose": "Runs the AI features: it reads what you send to them and writes the answer",
+      "dataShared": "The text, files or questions you send to an AI feature",
+      "location": "Worldwide",
+      "privacyUrl": "https://policies.google.com/privacy",
+      "dpaUrl": "https://business.safety.google/processorterms/",
+      "transfers": { "sccs": true, "dpf": true },
+      "role": "processor",
+      "flags": { "ai": true },
+      "detectedBy": { "env": ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "groq",
+      "name": "Groq",
+      "purpose": "Runs the AI features: it reads what you send to them and writes the answer",
+      "dataShared": "The text, files or questions you send to an AI feature",
+      "location": "United States and other countries",
+      "privacyUrl": "https://groq.com/privacy-policy",
+      "dpaUrl": "https://console.groq.com/docs/legal/customer-data-processing-addendum",
+      "transfers": { "sccs": true, "dpf": false },
+      "role": "processor",
+      "flags": { "ai": true },
+      "detectedBy": { "env": ["GROQ_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "nvidia",
+      "name": "NVIDIA",
+      "purpose": "Runs the AI features: it reads what you send to them and writes the answer",
+      "dataShared": "The text, files or questions you send to an AI feature",
+      "location": "United States and other countries",
+      "privacyUrl": "https://www.nvidia.com/en-us/about-nvidia/privacy-policy/",
+      "dpaUrl": null,
+      "transfers": { "sccs": true, "dpf": true },
+      "role": "processor",
+      "flags": { "ai": true },
+      "detectedBy": { "env": ["NVIDIA_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "mistral",
+      "name": "Mistral AI",
+      "purpose": "Runs the AI features: it reads what you send to them and writes the answer",
+      "dataShared": "The text, files or questions you send to an AI feature",
+      "location": "The European Union, with some suppliers elsewhere",
+      "privacyUrl": "https://legal.mistral.ai/terms/privacy-policy",
+      "dpaUrl": null,
+      "transfers": { "sccs": true, "dpf": false },
+      "role": "processor",
+      "flags": { "ai": true },
+      "detectedBy": { "env": ["MISTRAL_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "deepgram",
+      "name": "Deepgram",
+      "purpose": "Turns speech into text, or text into speech",
+      "dataShared": "The recordings you make, or the text that is read aloud",
+      "location": "United States and other countries",
+      "privacyUrl": "https://deepgram.com/privacy",
+      "dpaUrl": null,
+      "transfers": { "sccs": true, "dpf": false },
+      "role": "processor",
+      "flags": { "ai": true },
+      "detectedBy": { "env": ["DEEPGRAM_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "purpose": "Turns text into speech, or speech into text",
+      "dataShared": "The text that is read aloud, or the recordings you make",
+      "location": "United States and other countries",
+      "privacyUrl": "https://elevenlabs.io/privacy-policy",
+      "dpaUrl": "https://elevenlabs.io/dpa",
+      "transfers": { "sccs": true, "dpf": false },
+      "role": "processor",
+      "flags": { "ai": true },
+      "detectedBy": { "env": ["ELEVENLABS_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "inworld",
+      "name": "Inworld",
+      "purpose": "Turns text into speech",
+      "dataShared": "The text that is read aloud",
+      "location": "United States and other countries",
+      "privacyUrl": "https://inworld.ai/privacy",
+      "dpaUrl": null,
+      "transfers": { "sccs": false, "dpf": false },
+      "role": "processor",
+      "flags": { "ai": true },
+      "detectedBy": { "env": ["INWORLD_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "brave",
+      "name": "Brave Search",
+      "purpose": "Looks up the words you search for on the web and brings back the results",
+      "dataShared": "The words you search for",
+      "location": "United States",
+      "privacyUrl": "https://api-dashboard.search.brave.com/documentation/resources/privacy-notice",
+      "dpaUrl": null,
+      "transfers": { "sccs": false, "dpf": false },
+      "role": "processor",
+      "flags": { "search": true },
+      "detectedBy": { "env": ["BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "serper",
+      "name": "Serper",
+      "purpose": "Looks up the words you search for on the web and brings back the results",
+      "dataShared": "The words you search for",
+      "location": "Not stated by the company",
+      "privacyUrl": "https://serper.dev/privacy",
+      "dpaUrl": null,
+      "transfers": { "sccs": true, "dpf": false },
+      "role": "processor",
+      "flags": { "search": true },
+      "detectedBy": { "env": ["SERPER_API_KEY"], "module": null, "always": false }
+    },
+    {
+      "id": "serpapi",
+      "name": "SerpApi",
+      "purpose": "Looks up the words you search for on the web and brings back the results",
+      "dataShared": "The words you search for",
+      "location": "United States",
+      "privacyUrl": "https://serpapi.com/legal",
+      "dpaUrl": null,
+      "transfers": { "sccs": true, "dpf": false },
+      "role": "processor",
+      "flags": { "search": true },
+      "detectedBy": { "env": ["SERPAPI_API_KEY"], "module": null, "always": false }
     }
   ]
 }

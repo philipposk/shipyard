@@ -14,6 +14,8 @@ import { reviewHint } from '../lib/agent.mjs';
 
 const exists = (file) => stat(file).then((s) => s.isFile(), () => false);
 const STALE_BACKUP_DAYS = 30;
+// The check runs several times a day. No run for this long means GitHub stopped it.
+const STALE_HEALTH_HOURS = 24;
 
 /** "2026-10-16 14:03 UTC" from an ISO time, or '' */
 export function when(iso) {
@@ -78,12 +80,16 @@ export async function opsStatus({ appDir }, deps = {}) {
   } else {
     const runs = await gh.json(['run', 'list', '--repo', repo.slug, '--workflow', 'health.yml', '-L', '1', '--json', 'status,conclusion,createdAt,url']);
     const alerts = await gh.json(['issue', 'list', '--repo', repo.slug, '--label', 'ops-alert', '--state', 'open', '--json', 'number,url']);
+    const workflow = await gh.json(['api', `repos/${repo.slug}/actions/workflows/health.yml`]);
+    const state = workflow.ok ? String(workflow.data?.state ?? '') : '';
     const last = runs.ok && Array.isArray(runs.data) ? runs.data[0] : null;
     const open = alerts.ok && Array.isArray(alerts.data) ? alerts.data : [];
     if (!runs.ok) add('health', 'Health checks', 'warn', `The workflow file is there, but its runs could not be read: ${runs.error}`);
+    else if (state.startsWith('disabled')) add('health', 'Health checks', 'fail', `GitHub has switched the health check off${state === 'disabled_inactivity' ? ' because nothing changed in the repository for 60 days' : ''}, so nobody is watching the site.${last ? ` Last run ${when(last.createdAt)}.` : ''}`, `gh workflow enable health.yml --repo ${repo.slug}`);
     else if (!last) add('health', 'Health checks', 'warn', 'It has not run yet. Merge the workflow to the main branch, then start it once: GitHub > Actions > Health check > Run workflow.');
     else if (open.length > 0) add('health', 'Health checks', 'fail', `${open.length} open alert${open.length === 1 ? '' : 's'} (issue${open.length === 1 ? '' : 's'} labelled ops-alert: ${open.map((i) => `#${i.number}`).join(', ')}). Last run ${when(last.createdAt)}.`);
     else if (last.status && last.status !== 'completed') add('health', 'Health checks', 'ok', `Running now (started ${when(last.createdAt)}).`);
+    else if (last.conclusion === 'success' && now.getTime() - new Date(last.createdAt).getTime() > STALE_HEALTH_HOURS * 3_600_000) add('health', 'Health checks', 'warn', `The last run was fine, but that was ${when(last.createdAt)}. It should run several times a day, so GitHub has stopped it.`, `gh workflow enable health.yml --repo ${repo.slug} && gh workflow run health.yml --repo ${repo.slug}`);
     else if (last.conclusion === 'success') add('health', 'Health checks', 'ok', `Last run ${when(last.createdAt)}: all fine.`);
     else add('health', 'Health checks', 'fail', `The last run (${when(last.createdAt)}) ended with "${last.conclusion || 'unknown'}". Open it: ${last.url ?? 'GitHub > Actions'}`);
   }
@@ -140,7 +146,7 @@ export async function opsStatus({ appDir }, deps = {}) {
 
   // 7. Backups
   const backup = await latestBackup(homeDir, config.slug);
-  if (!backup) add('backup', 'Backups', 'off', 'No backup yet. Supabase Pro has automatic daily backups; the free plan does not.', `node backup-export.mjs ${appDir}`);
+  if (!backup) add('backup', 'Backups', 'off', 'No backup yet. Supabase Pro has automatic daily backups of the database; the free plan does not. Neither covers uploaded files.', `node backup-export.mjs ${appDir}`);
   else {
     const days = Math.floor((now.getTime() - new Date(backup.at).getTime()) / 86_400_000);
     if (days > STALE_BACKUP_DAYS) add('backup', 'Backups', 'warn', `Last backup ${when(backup.at)} (${days} days ago).`, `node backup-export.mjs ${appDir}`);

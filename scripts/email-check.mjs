@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 // Checks a domain's email DNS: receiving (MX, e.g. ImprovMX), SPF, DMARC and the Resend
 // sending subdomain (DKIM + SPF on send.<domain>). Read-only DNS lookups, no keys.
-// Generalised from 6x7-app-factory's verify-dns.sh and the real 6x7.gr setup
-// (ImprovMX MX + SPF at Papaki, Resend on send.6x7.gr).
 import { Resolver } from 'node:dns/promises';
 import { isMainModule } from './lib/paths.mjs';
 import { ok, fail, warn, info, json, parseArgs, setQuiet, UsageError } from './lib/log.mjs';
@@ -22,6 +20,15 @@ Exit code: 0 = receiving, SPF and DMARC are fine, 1 = something to fix, 2 = bad 
 
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
+/** Mail hosts recognised by their MX, with the SPF part each one publishes for its customers. */
+const MAIL_HOSTS = [
+  { name: 'Google Workspace', mx: /(^|\.)(aspmx\.l\.google\.com|googlemail\.com|smtp\.google\.com)$/, spf: '_spf.google.com' },
+  { name: 'Microsoft 365', mx: /\.mail\.protection\.outlook\.com$|\.mx\.microsoft$/, spf: 'spf.protection.outlook.com' },
+  { name: 'Zoho Mail', mx: /(^|\.)zoho\.(com|eu|in)$/, spf: 'zohomail.com' },
+  { name: 'Fastmail', mx: /\.messagingengine\.com$/, spf: 'spf.messagingengine.com' },
+  { name: 'Proton Mail', mx: /\.protonmail\.ch$/, spf: '_spf.protonmail.ch' },
+];
+
 const joinTxt = (records) => (records ?? []).map((r) => (Array.isArray(r) ? r.join('') : String(r)));
 
 /** Pure: turn looked-up records into checks. */
@@ -35,8 +42,12 @@ export function analyse(domain, rec, sendSub = 'send', opts = {}) {
     : { id: 'mx', ok: false, text: `Receiving: no MX records, so mail to @${domain} bounces`, fix: 'For free forwarding to Gmail with ImprovMX add: MX @ mx1.improvmx.com (priority 10) and MX @ mx2.improvmx.com (priority 20).' });
 
   const spf = joinTxt(rec.txt).filter((t) => /^v=spf1\b/i.test(t));
+  // Who sends mail as @<domain> is usually who receives it. Without its include, the person's own mail looks forged.
+  const host = MAIL_HOSTS.find((h) => mx.some((m) => h.mx.test(m)));
   if (spf.length === 0) {
-    checks.push({ id: 'spf', ok: false, text: 'SPF: missing on the main domain', fix: `TXT @ "v=spf1${improv ? ' include:spf.improvmx.com' : ''} ~all" (one SPF line only; add include: entries for every service that sends as @${domain})` });
+    checks.push({ id: 'spf', ok: false, text: 'SPF: missing on the main domain', fix: host || improv
+      ? `TXT @ "v=spf1 include:${host ? host.spf : 'spf.improvmx.com'} ~all"${host ? ` (this lets ${host.name} send for you)` : ''} (one SPF line only; add include: entries for every service that sends as @${domain})`
+      : `First find out which services send mail as @${domain} (your mail provider, a shop, an invoice program) and take the "include:" part from their help pages. Then add one line: TXT @ "v=spf1 include:<theirs> ~all". Without the right include, your own mail is marked as suspect.` });
   } else if (spf.length > 1) {
     checks.push({ id: 'spf', ok: false, text: 'SPF: more than one SPF record (both are then ignored)', fix: 'Merge them into one TXT line starting v=spf1.' });
   } else if (improv && !/include:spf\.improvmx\.com/i.test(spf[0])) {
@@ -45,10 +56,11 @@ export function analyse(domain, rec, sendSub = 'send', opts = {}) {
     checks.push({ id: 'spf', ok: true, text: `SPF: ${spf[0]}` });
   }
   // Gmail "Send mail as": smtp.gmail.com keeps a gmail.com envelope and Google's DKIM, so DMARC
-  // fails for @<domain> (measured 5.7/10 on mail-tester for 6x7.gr). Resend SMTP signs as the
+  // fails for @<domain> (measured 5.7/10 on mail-tester). Resend SMTP signs as the
   // domain and aligns (10/10). _spf.google.com in SPF is harmless but does not fix it.
   if (gmail) {
-    const resendDkim = joinTxt(rec.dkim).some((t) => /p=/.test(t));
+    // Only the key of the main domain counts: a key on send.<domain> lets you send as @send.<domain>, not as @<domain>.
+    const resendDkim = joinTxt(rec.rootDkim ?? []).some((t) => /p=/.test(t));
     const how = 'In Gmail: Settings > Accounts and Import > Send mail as > edit info: SMTP server smtp.resend.com, port 587 (TLS) or 465 (SSL), username resend, password a Resend API key (sending access). Then send a test to a mail-tester.com address and aim for 9/10 or better.';
     checks.push(resendDkim
       ? { id: 'gmail-send-as', ok: true, optional: true, text: `Gmail send-as: ${domain} is verified in Resend, so send through Resend SMTP (not smtp.gmail.com, which fails DMARC)`, fix: how }
@@ -132,7 +144,10 @@ export async function lookup(domain, sendSub = 'send', resolver) {
 
 async function lookupWith(r, domain, sendSub) {
   const send = sendSub ? `${sendSub}.${domain}` : null;
-  const [mx, txt, dmarc, dkim, rootDkim, sendTxt, sendMx] = await Promise.all([
+  // Resend puts the return path on send.<the domain added there>: send.<domain> for the main domain, and
+  // send.send.<domain> when send.<domain> itself was added, which is what launch-email does.
+  const nested = send ? `send.${send}` : null;
+  const [mx, txt, dmarc, dkim, rootDkim, sendTxt, sendMx, nestedTxt, nestedMx] = await Promise.all([
     safe(() => r.resolveMx(domain)),
     safe(() => r.resolveTxt(domain)),
     safe(() => r.resolveTxt(`_dmarc.${domain}`)),
@@ -141,8 +156,10 @@ async function lookupWith(r, domain, sendSub) {
     safe(() => r.resolveTxt(`resend._domainkey.${domain}`)),
     send ? safe(() => r.resolveTxt(send)) : [],
     send ? safe(() => r.resolveMx(send)) : [],
+    nested ? safe(() => r.resolveTxt(nested)) : [],
+    nested ? safe(() => r.resolveMx(nested)) : [],
   ]);
-  return { mx, txt, dmarc, dkim: [...dkim, ...rootDkim], sendTxt, sendMx };
+  return { mx, txt, dmarc, dkim: [...dkim, ...rootDkim], rootDkim, sendTxt: [...sendTxt, ...nestedTxt], sendMx: [...sendMx, ...nestedMx] };
 }
 
 export async function main(argv, deps = {}) {

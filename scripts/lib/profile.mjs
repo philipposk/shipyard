@@ -23,7 +23,7 @@ export function defaultProfile() {
       stripe: { ok: false, mode: 'test' },
     },
     defaults: { design: '', layout: 'bottom-nav', pwa: true, phoneApps: false, budgetMode: true },
-    company: { legalName: '', address: '', contactEmail: '', phone: '', vatId: '' },
+    company: { legalName: '', address: '', contactEmail: '', phone: '', vatId: '', registrationNumber: '' },
     domain: { choice: 'none', name: '' },
     setup: { step: STEP_IDS[0], done: [], updatedAt: '' },
     apps: [],

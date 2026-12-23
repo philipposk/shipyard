@@ -14,8 +14,9 @@ import { CHECK_NAMES } from '../verify/index.mjs';
 import { tally, labelFor } from '../verify/format.mjs';
 import { createStripe } from './stripe-api.mjs';
 import { createResend } from './resend-api.mjs';
+import { canSend } from './email-core.mjs';
 import { parseLegalFile } from './legal-core.mjs';
-import { detectServices } from './legal-run.mjs';
+import { detectServices, unknownKeys } from './legal-run.mjs';
 import { readPlans } from './plans-parse.mjs';
 import { loadServices, appUrlOf, isTestAddress, scrub } from './common.mjs';
 import { loadStripeEvents } from './stripe-core.mjs';
@@ -129,6 +130,8 @@ export async function launchCheck(opts, deps = {}) {
     const section = (legal.privacy ?? []).find((s) => s.id === 'who-processes-your-data');
     const listed = new Set((section?.table?.rows ?? []).map((r) => String(r[0]).toLowerCase()));
     const missing = detected.map((d) => d.service).filter((s) => !listed.has(s.name.toLowerCase()));
+    const unknown = await unknownKeys({ catalogue, config, appDir });
+    if (unknown.length > 0) return R('fail', `The app uses ${unknown.join(', ')}, and the privacy policy does not say which company is behind ${unknown.length === 1 ? 'it' : 'them'}.`, 'Run legal-generate.mjs again with --service (or --not-a-service when no other company is behind the key).');
     return missing.length > 0
       ? R('fail', `The privacy policy does not mention: ${missing.map((s) => s.name).join(', ')}.`, 'Run legal-generate.mjs again.')
       : R('ok', `All ${detected.length} services are listed.`);
@@ -211,7 +214,9 @@ export async function launchCheck(opts, deps = {}) {
       const resend = deps.resend ?? createResend({ key, fetch: deps.fetch, sleep: deps.sleep });
       const d = await resend.findDomain(sending);
       if (!d) return R('fail', `Resend no longer has ${sending}.`, 'Run launch-email.mjs again.');
-      return d.status === 'verified' ? R('ok', `${sending} is verified at Resend.`) : R('fail', `Resend says ${sending} is "${d.status}".`, 'Check the DNS records, then run launch-email.mjs --check.');
+      const full = d.status === 'verified' || !resend.getDomain ? d : await resend.getDomain(d.id);
+      if (full.status === 'temporary_failure') return R('warn', `Resend cannot see the DNS records of ${sending} any more. Email stops if they are not back within 72 hours.`, 'Check the DNS records at your registrar, then run launch-email.mjs --check.');
+      return canSend(full) ? R('ok', `${sending} is verified at Resend.`) : R('fail', `Resend says ${sending} is "${d.status}".`, 'Check the DNS records, then run launch-email.mjs --check.');
     } catch {
       return R('warn', `${sending} was verified earlier, but Resend could not be asked now.`, 'Check your internet connection and run this again.');
     }

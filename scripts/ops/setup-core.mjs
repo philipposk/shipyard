@@ -244,6 +244,13 @@ async function cronSecret({ opts, deps, vercel, run, gh, repo, appDir, scope, re
   ]);
   const vercelHas = onVercel.ok && onVercel.envs.some((e) => e.name === SECRET_NAME && e.targets.includes('production'));
   const githubHas = onGithub.ok && Array.isArray(onGithub.data) && onGithub.data.some((s) => s.name === SECRET_NAME);
+  // "Could not look" is not "not there": a new password would break a working health check until the next deploy.
+  const unread = [!onVercel.ok && `Vercel: ${onVercel.error}`, !(onGithub.ok && Array.isArray(onGithub.data)) && `GitHub: ${onGithub.error}`].filter(Boolean);
+  if (unread.length > 0 && !opts.rotateSecret) {
+    problem(`Could not see whether ${SECRET_NAME} is already set (${unread.join('; ')}), so nothing was changed. Run this again in a minute.`);
+    result.cronSecret = { status: 'unknown' };
+    return;
+  }
   const known = typeof config.ops?.cronSecretAt === 'string';
 
   if (vercelHas && githubHas && known && !opts.rotateSecret) {

@@ -55,7 +55,8 @@ All are in `${CLAUDE_PLUGIN_ROOT}/scripts/`, run with `node`:
 
 - `ops-setup.mjs <appDir> [--only health,review,automerge,deps] [--json]` adds the errors module if missing, then writes the workflow and config files into the app, and makes `CRON_SECRET` (sent to Vercel and GitHub, never shown). Files the student edited are not overwritten; `--force-file <path>` replaces one on purpose.
 - `ops-status.mjs <appDir> [--json]` shows what is set up and what the last health run said.
-- `backup-export.mjs <appDir> [--json]` saves every table to a private folder on the student's computer.
+- `backup-export.mjs <appDir> [--json]` saves the accounts and every table to a private folder on the student's computer.
+- `backup-restore.mjs <appDir> [--dry-run]` loads a backup again (read `references/backups.md` first).
 - `add-module.mjs <appDir> errors` adds only the error log (use `--dry-run` first if unsure).
 
 ## After any change to the app
@@ -66,7 +67,7 @@ New workflow files and the error module are code changes: branch, small commit w
 
 - Alerts only reach the owner's email if Resend is set up (`/shipyard:launch`, real emails). Without it, errors are still logged on `/admin/logs`.
 - GitHub cannot force the test check on a free private repo. Auto-merge then does not work, and the student keeps the rule themselves: never merge while red.
-- Scheduled workflows on public repos pause after 60 days with no activity on the repo. The status script shows the last run, so a silent pause shows up.
+- Scheduled workflows on public repos pause after 60 days with no activity on the repo. The status script asks GitHub whether the check is still switched on, warns when the last run is older than a day, and prints the command that starts it again.
 - Reviews, fixes and project reviews use the student's Claude Pro allowance. Warn before long jobs.
 
 ## Hand off

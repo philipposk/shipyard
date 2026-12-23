@@ -61,6 +61,23 @@ export function pickKey({ live, secrets }) {
   return { name, key };
 }
 
+/** The key that may be seen in the browser, or null when there is none. Anything else under that name is refused: it would be published. */
+export function pickPublishableKey({ live, secrets }) {
+  const name = live ? 'STRIPE_LIVE_PUBLISHABLE_KEY' : 'STRIPE_PUBLISHABLE_KEY';
+  const key = secrets.get(name) || null;
+  const prefix = live ? 'pk_live_' : 'pk_test_';
+  if (key && !key.startsWith(prefix)) {
+    throw new ProvisionError(`${name} in your Shipyard keys file is not a ${live ? 'live' : 'test'} publishable key (it must start with ${prefix}). This value is shown to every visitor, so a secret key must never be there. Fix it in the keys file. Nothing was sent to Stripe or Vercel.`, { reason: 'wrong-key-mode' });
+  }
+  return { name, key };
+}
+
+/** Stripe allows 60 characters above the customer portal. */
+export function portalHeadline(appName) {
+  const full = `Manage your ${appName} subscription`;
+  return full.length <= 60 ? full : 'Manage your subscription';
+}
+
 /**
  * Everything that must be true before real money is taken. Pure: facts in, a plain list of what is missing out.
  * facts: { appUrl, legal (parsed legal-content or null), plans, signupMode, vercelPlan, testSetupAt, health: { ok, failures[] } | null }
@@ -163,7 +180,7 @@ async function ensurePortal({ stripe, slug, appName, appUrl, products }) {
   const canSwitch = products.length > 1;
   const params = {
     business_profile: {
-      headline: `Manage your ${appName} subscription`.slice(0, 255),
+      headline: portalHeadline(appName),
       privacy_policy_url: `${appUrl}/privacy`,
       terms_of_service_url: `${appUrl}/terms`,
     },
@@ -221,11 +238,11 @@ async function ensureWebhook({ stripe, url, events, slug, secretKnown }) {
   };
   if (!mine) return { ...(await create()), action: 'created', removed: 0 };
   // The signing secret can be read only when the endpoint is made. If the app does not have it (a fresh Vercel project, a
-  // lost value), the only way to get one is to make the endpoint again.
+  // lost value), the only way to get one is to make the endpoint again. The old one goes only after the app has the new
+  // secret (the caller does that with `old`): if anything fails halfway, Stripe still has an endpoint for this app.
   if (secretKnown === false) {
-    await stripe.del(`/webhook_endpoints/${mine.id}`);
     const made = await create();
-    return { ...made, action: 'recreated', removed: await dropExtras() };
+    return { ...made, action: 'recreated', removed: 0, old: [mine, ...extras].map((e) => e.id) };
   }
   const listed = Array.isArray(mine.enabled_events) ? mine.enabled_events : [];
   const moved = mine.url !== url;
@@ -263,6 +280,7 @@ export async function stripeSetup(opts, deps = {}) {
   // ---- keys: the right kind for the mode, checked before anything else
   const secrets = await readSecrets();
   const { key } = pickKey({ live, secrets });
+  const publishable = pickPublishableKey({ live, secrets });
   const secretValues = [key];
   const paymentsLive = config.launch?.billing?.mode === 'live';
 
@@ -352,7 +370,8 @@ export async function stripeSetup(opts, deps = {}) {
   }
   const webhook = await guard(() => ensureWebhook({ stripe, url: webhookUrl, events, slug, secretKnown }));
   say(`Webhook ${webhook.action}.`);
-  if (webhook.removed > 0) say(`Removed ${webhook.removed} old webhook${webhook.removed === 1 ? '' : 's'} for this app, so Stripe stops sending to the old address.`);
+  const sayRemoved = () => webhook.removed > 0 && say(`Removed ${webhook.removed} old webhook${webhook.removed === 1 ? '' : 's'} for this app, so Stripe stops sending to the old address.`);
+  sayRemoved();
 
   log.step(n + 3, total, 'Giving the app its Stripe settings on Vercel');
   const pushed = [];
@@ -377,12 +396,16 @@ export async function stripeSetup(opts, deps = {}) {
       log.warn('Payments are live, so the test webhook secret was not put on production. It stays unused.');
     }
     webhook.secret = undefined;
+    if (webhook.old?.length) {
+      for (const id of webhook.old) await guard(() => stripe.del(`/webhook_endpoints/${id}`));
+      webhook.removed = webhook.old.length - 1;
+      sayRemoved();
+    }
   }
   // `targets` already keeps test values off production once payments are live.
   await push('STRIPE_SECRET_KEY', key);
   // The app finds its prices by lookup key (plans.ts), so price ids are not pushed: only the keys and the portal are.
-  const pkName = live ? 'STRIPE_LIVE_PUBLISHABLE_KEY' : 'STRIPE_PUBLISHABLE_KEY';
-  const pk = secrets.get(pkName);
+  const { name: pkName, key: pk } = publishable;
   const manualWarnings = [];
   if (pk) await push('NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', pk);
   else if (live) {

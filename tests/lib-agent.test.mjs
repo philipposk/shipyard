@@ -73,7 +73,7 @@ test('the Claude Code default is exactly the old wording', (t) => {
   assert.equal(agentName('claude'), 'Claude');
   assert.equal(agentNameStart('claude'), 'Claude');
   assert.equal(reviewHint('claude'), 'run /code-review in Claude Code before you merge');
-  assert.match(restoreSteps('/x', false)[0], /then ask Claude: "restore my backup of this app from this folder"\. Claude does not open the files/);
+  assert.match(restoreSteps('/x', false)[0], /then ask Claude: "restore my backup of this app from this folder"\. Claude runs backup-restore\.mjs/);
 });
 
 /** The inline script's hash in the page's CSP must match the script, or the browser blocks it. */

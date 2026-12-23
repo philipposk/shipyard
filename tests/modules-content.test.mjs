@@ -139,7 +139,7 @@ for (const order of [['billing', 'newsletter'], ['newsletter', 'billing']]) {
 
     assert.deepEqual(JSON.parse(await read('.shipyard-app.json')).modules, order);
     const migrations = (await readdir(path.join(appDir, 'supabase', 'migrations'))).sort();
-    assert.deepEqual(migrations.slice(-2), order.map((n, i) => `${String(4 + i).padStart(4, '0')}_${n}.sql`));
+    assert.deepEqual(migrations.slice(-3), order.flatMap((n) => (n === 'billing' ? ['billing', 'billing_modes'] : [n])).map((n, i) => `${String(4 + i).padStart(4, '0')}_${n}.sql`));
 
     const proxy = await read('src/proxy.ts');
     for (const route of ['/pricing', '/api/billing/webhook', '/unsubscribe', '/api/newsletter/unsubscribe']) assert.ok(proxy.includes(`"${route}"`), route);
@@ -200,7 +200,7 @@ test('every database file starts with a comment and turns on privacy rules for e
       const sql = await readFile(path.join(dir, 'migrations', file), 'utf8');
       assert.ok(sql.trimStart().startsWith('--'), `${file} starts with a comment`);
       const tables = [...sql.matchAll(/create table if not exists public\.(\w+)/g)].map((m) => m[1]);
-      assert.ok(tables.length > 0);
+      assert.ok(tables.length > 0 || /alter table public\.\w+ add column if not exists/.test(sql), `${file} makes or extends a table`);
       for (const t of tables) {
         assert.match(sql, new RegExp(`alter table public\\.${t} enable row level security`), `${t} has RLS`);
         assert.ok(manifest.isolation.some((i) => i.table === t), `${t} is in the isolation list`);

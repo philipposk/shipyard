@@ -102,7 +102,7 @@ test("errors together with billing and newsletter, in both orders", async () => 
     const read = readIn(appDir);
     assert.deepEqual(JSON.parse(await read(".shipyard-app.json")).modules, order);
     const migrations = (await readdir(path.join(appDir, "supabase", "migrations"))).sort();
-    assert.deepEqual(migrations.slice(-3), order.map((n, i) => `${String(4 + i).padStart(4, "0")}_${n === "errors" ? "error_log" : n}.sql`));
+    assert.deepEqual(migrations.slice(-4), order.flatMap((n) => ({ errors: ["error_log"], billing: ["billing", "billing_modes"] })[n] ?? [n]).map((n, i) => `${String(4 + i).padStart(4, "0")}_${n}.sql`));
     const checks = await read("src/lib/health/checks.ts");
     for (const name of ["errorsHealthChecks", "billingHealthChecks", "newsletterHealthChecks"]) assert.ok(checks.includes(`...${name}`), name);
     const iso = JSON.parse(await read("supabase/isolation.json")).map((e) => e.table);

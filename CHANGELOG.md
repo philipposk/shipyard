@@ -11,6 +11,12 @@ Release notes, newest first. Moved out of README.md on 8 Nov 2026; add a new sec
 - Keys written in a subfolder are kept out of git too, and you are told when git already holds the file.
 - New Google Gemini keys (`AQ.`) are accepted. A key with limited permissions is no longer called wrong.
 - Two scripts saving at the same moment no longer undo each other. A VAT number stays text. A damaged settings file is reported and kept. A stuck program is stopped together with what it started.
+- Payments: test and live customers no longer mix, a second checkout cannot start a second subscription, withdrawing within 14 days refunds by itself, and deleting an account cancels its plan first. A database that does not answer is an error, not "no plan". Existing apps need the new `billing_modes.sql` migration together with the new files.
+- Stripe setup refuses a publishable key that is not one before sending anything, and makes the new webhook before it deletes the old one.
+- Legal pages know 13 more services (AI models, voices, web search), say which keys they do not recognise, keep your earlier answers, and include a withdrawal form.
+- Domains: `www` is added as a redirect, a domain used by another project or showing another app is never switched over, and `.co.uk` style addresses get the right DNS lines.
+- Backups can be restored: new `scripts/backup-restore.mjs` loads one into an empty project, accounts included, and shows the numbers first with `--dry-run`. Backups now hold the sign-in list (`--no-auth` leaves it out) and keep large numbers exact.
+- Automatic checks: a health check that stopped running or was switched off is reported, and updates wait 7 days (14 for big ones). An update that adds an install script waits for you.
 - `stickman-shorts`: new `references/social-research.md` on finding topics and studying formats read-only with yt-dlp, Agent-Reach and Apify actors: install, working commands, which sites need a login, and what each costs.
 
 ## What changed in 0.11.0

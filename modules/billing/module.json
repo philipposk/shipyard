@@ -35,7 +35,8 @@
     "tests/billing-checkout.test.mjs"
   ],
   "migrations": [
-    "billing.sql"
+    "billing.sql",
+    "billing_modes.sql"
   ],
   "env": {
     "required": [

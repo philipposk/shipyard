@@ -324,3 +324,14 @@ test('the refusal lists each missing thing once, in the error', async (t) => {
   assert.ok(lines.length > 0, 'the steps are printed');
   assert.ok(!lines.some((l) => /own domain/.test(l)), 'the list is not also printed one by one');
 });
+
+test('a publishable key that is not one is refused before anything is sent: it would be shown to every visitor', async (t) => {
+  const { pickPublishableKey, portalHeadline } = await import('../scripts/launch/stripe-core.mjs');
+  const secrets = (o) => new Map(Object.entries(o));
+  const fakeSecret = `sk_live_${'x'.repeat(24)}`;
+  assert.throws(() => pickPublishableKey({ live: false, secrets: secrets({ STRIPE_PUBLISHABLE_KEY: fakeSecret }) }), (e) => /must start with pk_test_/.test(e.message) && !e.message.includes(fakeSecret));
+  assert.throws(() => pickPublishableKey({ live: true, secrets: secrets({ STRIPE_LIVE_PUBLISHABLE_KEY: 'pk_test_1' }) }), /pk_live_/);
+  assert.equal(pickPublishableKey({ live: false, secrets: secrets({}) }).key, null);
+  assert.ok(portalHeadline('A'.repeat(40)).length <= 60);
+  assert.equal(portalHeadline('Tea Shop'), 'Manage your Tea Shop subscription');
+});

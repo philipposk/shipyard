@@ -255,6 +255,7 @@ function companySection(profile) {
     field('Address', c.address, 'address'),
     field('Contact email', c.contactEmail, 'contact email'),
     field('VAT ID', c.vatId, 'VAT ID'),
+    field('Company registration number', c.registrationNumber, 'company registration number'),
   ]));
 }
 

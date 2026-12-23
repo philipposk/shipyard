@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { getIsAdmin, getSessionUser } from "@/lib/session";
-import { PLANS } from "@/lib/billing/plans";
+import { PLANS, paidPlans } from "@/lib/billing/plans";
 import { formatPrice, intervalLabel } from "@/lib/billing/plans-core.mjs";
 import { billingEnabled } from "@/lib/billing/stripe";
 import { getPlan } from "@/lib/billing/entitlement";
@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "Pricing" };
 
 export default async function PricingPage() {
   const user = await getSessionUser();
-  const current = user ? await getPlan(user.id) : null;
+  const current = user ? await getPlan(user.id).catch(() => null) : null;
   const enabled = billingEnabled();
   const admin = await getIsAdmin();
 
@@ -73,6 +73,7 @@ export default async function PricingPage() {
             );
           })}
         </div>
+        {paidPlans().length > 0 && <p className="m-0 muted">The price you see is the full price. Nothing is added when you pay.</p>}
       </div>
     </AppShell>
   );

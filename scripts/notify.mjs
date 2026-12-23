@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Send one short email to the owner through Resend, with the app's name as the sender
-// and a first line that says why the reader got it. Ported from 6x7-app-factory's
-// notify-ready.ts (PR #3), which is what sends the "<App> is live" email in production.
+// and a first line that says why the reader got it.
 // Never prints a key.
 import { readSecrets } from './lib/secrets.mjs';
 import { loadProfile } from './lib/profile.mjs';

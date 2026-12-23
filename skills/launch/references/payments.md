@@ -28,7 +28,7 @@ Branch, commit with OK, pull request, green checks, merge, `deploy.mjs`. Then, t
 1. Sign in on the live address, open `/pricing`, press Upgrade.
 2. On Stripe's page use card `4242 4242 4242 4242`, any future date, any 3 digits, any name and postcode.
 3. Back in the app, Settings should show the paid plan. This proves the webhook works.
-4. Press "Manage billing", cancel, and check it shows "ends on <date>". Then buy again and try "Withdraw from contract" in Settings, Billing: the plan ends at once and an email confirms it. The owner refunds what was paid minus the days used in the Stripe dashboard (the owner gets an email saying how much).
+4. Press "Manage billing", cancel, and check it shows "ends on <date>". Then buy again and try "Withdraw from contract" in Settings, Billing: the plan ends at once and an email confirms it. The app refunds what was paid minus the days used by itself, and the email says how much. If Stripe refuses the refund, the owner gets an email and the health page stays red until it is paid back.
 5. Try the decline card `4000 0000 0000 0002` and the card needing a code `4000 0025 0000 3155`.
 
 ## 5. Check

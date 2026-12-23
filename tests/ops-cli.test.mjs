@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from './ops-helpers.mjs';
 
-const SCRIPTS = ['ops-setup.mjs', 'ops-status.mjs', 'backup-export.mjs'];
+const SCRIPTS = ['ops-setup.mjs', 'ops-status.mjs', 'backup-export.mjs', 'backup-restore.mjs'];
 
 function runScript(script, args, extraEnv = {}, cwd) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'shipyard-opscli-'));

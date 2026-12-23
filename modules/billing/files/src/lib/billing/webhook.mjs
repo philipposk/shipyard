@@ -10,7 +10,9 @@
 //   4. The event is processed, then its id is written down. If processing fails the answer is 500 and the id is not
 //      written, so Stripe retries. Doing it twice is harmless: the subscription is stored as Stripe has it now.
 //   5. Subscriptions that belong to another app on the same Stripe account are ignored.
-//   6. An older event never overwrites newer data (compared by the event time Stripe stamps on it).
+//   6. When a subscription ends and the person has another one that is paid for, that one is stored.
+//   7. A live subscription for an account that no longer exists is cancelled: nobody pays for nothing.
+//   8. An older event never overwrites newer data (compared by the event time Stripe stamps on it).
 //
 // Nothing here trusts data from the browser: the person is found from what the server put into the Checkout
 // session (client_reference_id, metadata) or from the stored link between customer and person.
@@ -45,16 +47,19 @@ const isoOrNull = (seconds) => (typeof seconds === "number" && Number.isFinite(s
 export function isOurSubscription(sub, plans, appSlug) {
   const tag = sub?.metadata?.shipyard_app;
   if (tag) return tag === appSlug;
-  return (sub?.items?.data ?? []).some((item) => planByLookupKey(plans, item?.price?.lookup_key) !== null);
+  return (sub?.items?.data ?? []).some((item) => item?.price?.metadata?.shipyard_app === appSlug || planByLookupKey(plans, item?.price?.lookup_key) !== null);
 }
 
 /**
  * Which of our plans a subscription is on. The price on the subscription wins (it changes when someone switches
- * plan in the customer portal); the id we stamped at checkout is the fallback for a price whose key moved on.
+ * plan in the customer portal). The Stripe setup writes the plan's id on every price, and it stays there when the
+ * lookup key moves to a new price after a price change. The id we stamped at checkout is the last resort: it does not
+ * follow a switch.
  */
 export function planIdOf(sub, plans) {
   for (const item of sub?.items?.data ?? []) {
-    const plan = planByLookupKey(plans, item?.price?.lookup_key);
+    const marked = planById(plans, item?.price?.metadata?.shipyard_plan);
+    const plan = marked && marked.priceCents > 0 ? marked : planByLookupKey(plans, item?.price?.lookup_key);
     if (plan) return plan.id;
   }
   const stamped = planById(plans, sub?.metadata?.plan_id);
@@ -77,6 +82,7 @@ export function subscriptionRow(sub, { userId, planId, eventCreated, deleted = f
     currentPeriodEnd: isoOrNull(periodEnd),
     // The portal's "cancel at the end of the period" sets cancel_at_period_end, or cancel_at in newer setups.
     cancelAtPeriodEnd: status !== "canceled" && (sub.cancel_at_period_end === true || typeof sub.cancel_at === "number"),
+    startedAt: isoOrNull(sub.start_date),
     eventAt: isoOrNull(eventCreated) ?? new Date().toISOString(),
   };
 }
@@ -124,9 +130,22 @@ async function storeSubscription(ctx, sub, event, { hint = null, deleted = false
   if (!planId) return "unknown_plan";
   const row = subscriptionRow(sub, { userId, planId, eventCreated: event.created, deleted });
   if (isStale(await ctx.store.getSubscription(userId), row)) return "stale";
-  const outcome = await ctx.store.upsertSubscription(row);
+  let outcome = await ctx.store.upsertSubscription(row);
+  // The account is gone, but Stripe would go on charging the card. Only for real money and only when the tag is ours.
+  if (outcome === "no_user" && event.livemode === true && sub.metadata?.shipyard_app === ctx.appSlug && LIVE.includes(row.status) && ctx.stripe.subscriptions.cancel) {
+    await ctx.stripe.subscriptions.cancel(sub.id, { prorate: false, invoice_now: false });
+    outcome = "cancelled_no_user";
+  }
   if (outcome === "ok" && row.customerId) await ctx.store.linkCustomer(userId, row.customerId);
   return outcome;
+}
+
+/** Another subscription the same person still pays for (two payment pages were both paid). */
+async function otherLiveSubscription(ctx, ended) {
+  const customer = idOf(ended.customer);
+  if (!customer || !ctx.stripe.subscriptions.list) return null;
+  const list = await ctx.stripe.subscriptions.list({ customer, status: "all", limit: 20 });
+  return (list?.data ?? []).find((s) => s.id !== ended.id && LIVE.includes(s.status) && isOurSubscription(s, ctx.plans, ctx.appSlug)) ?? null;
 }
 
 async function processEvent(ctx, event) {
@@ -151,9 +170,12 @@ async function processEvent(ctx, event) {
       const sub = await currentSubscription(ctx.stripe, object.id, object);
       return storeSubscription(ctx, sub, event);
     }
-    case "customer.subscription.deleted":
+    case "customer.subscription.deleted": {
       // Final: the copy inside the event is the last word.
-      return storeSubscription(ctx, object, event, { deleted: true });
+      const outcome = await storeSubscription(ctx, object, event, { deleted: true });
+      const other = outcome === "ok" ? await otherLiveSubscription(ctx, object) : null;
+      return other ? storeSubscription(ctx, other, event) : outcome;
+    }
     case "invoice.paid":
     case "invoice.payment_failed": {
       const subId = invoiceSubscriptionId(object);
@@ -171,7 +193,7 @@ async function processEvent(ctx, event) {
  *   rawBody: string,
  *   signature: string | null,
  *   secret: string | undefined,
- *   stripe: { webhooks: { constructEvent(payload: string, header: string, secret: string): any }, subscriptions: { retrieve(id: string): Promise<any> } },
+ *   stripe: { webhooks: { constructEvent(payload: string, header: string, secret: string): any }, subscriptions: { retrieve(id: string): Promise<any>, list?: Function, cancel?: Function } },
  *   store: {
  *     isHandled(id: string): Promise<boolean>,
  *     markHandled(id: string, type: string): Promise<void>,

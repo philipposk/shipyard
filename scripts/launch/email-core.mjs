@@ -86,6 +86,19 @@ export function pickRegion({ requested, countryInput }) {
   return c && (isEea(c.code) || isUk(c.code)) ? 'eu-west-1' : undefined;
 }
 
+/**
+ * Can this domain send email? "verified", or "partially_verified"/"partially_failed" with the sending key in place: then
+ * only receiving, or the spare sending server, is not ready (https://resend.com/docs/dashboard/domains/introduction).
+ */
+export function canSend(domain) {
+  const status = String(domain?.status ?? '');
+  if (status === 'verified') return true;
+  if (status !== 'partially_verified' && status !== 'partially_failed') return false;
+  const sending = (domain.records ?? []).filter((r) => !/receiv/i.test(String(r.record ?? r.purpose ?? '')));
+  return sending.some((r) => r.status === 'verified') && (status === 'partially_verified' || sending.every((r) => r.status === 'verified'));
+}
+const statusOf = (domain, or) => (canSend(domain) ? 'verified' : String(domain?.status ?? or));
+
 const normalizeRecords = (records) => (Array.isArray(records) ? records : []).map((r) => ({
   purpose: String(r.record ?? ''),
   type: String(r.type ?? ''),
@@ -147,7 +160,7 @@ export async function launchEmail(opts, deps = {}) {
   }
   let full = Array.isArray(domain.records) && domain.records.length > 0 ? domain : await resend.getDomain(domain.id);
   let records = normalizeRecords(full.records);
-  let status = String(full.status ?? domain.status ?? 'not_started');
+  let status = statusOf(full, domain.status ?? 'not_started');
 
   log.step(2, total, 'The DNS records Resend needs');
   if (status !== 'verified') {
@@ -187,7 +200,7 @@ export async function launchEmail(opts, deps = {}) {
       await resend.verifyDomain(result.domainId);
       await sleep(Math.min(intervalMs, 5000));
       full = await resend.getDomain(result.domainId);
-      status = String(full.status ?? '');
+      status = statusOf(full, '');
       records = normalizeRecords(full.records);
       if (status === 'verified') break;
       if (status === 'failed') break;

@@ -9,7 +9,16 @@ import { getPlan, isPaidPlan } from "@/lib/billing/entitlement";
  */
 export async function UpgradeGate({ title, children }: { title: string; children: React.ReactNode }) {
   const user = await getSessionUser();
-  const plan = user ? await getPlan(user.id) : null;
+  let plan = null;
+  try {
+    plan = user ? await getPlan(user.id) : null;
+  } catch {
+    return (
+      <div className="card card-pad">
+        <p className="m-0" role="alert">We could not check your plan. Reload the page in a minute.</p>
+      </div>
+    );
+  }
   if (plan && isPaidPlan(plan)) return <>{children}</>;
   return (
     <div className="card card-pad space-y-3">
